@@ -26,7 +26,13 @@ const state = {
     right: false,
     run: false,
     jump: false,
+    rotateCCW: false,
+    rotateCW: false,
   },
+  activeTower: null,
+  dragTower: null,
+  lastDragX: 0,
+  dragMoved: false,
   lastTimestamp: 0,
   rafId: null,
 };
@@ -236,19 +242,51 @@ function updatePlayer(dt) {
   }
 }
 
-function updateTowers(dt) {
+function getNearestTower() {
+  let nearest = environment.towers[0];
+  let bestDist = Infinity;
   for (const tower of environment.towers) {
+    const d = Math.abs(player.x - tower.x);
+    if (d < bestDist) {
+      bestDist = d;
+      nearest = tower;
+    }
+  }
+  return nearest;
+}
+
+function updateTowers(dt) {
+  const nearest = getNearestTower();
+  if (!state.dragTower) {
+    state.activeTower = nearest;
+  }
+
+  for (const tower of environment.towers) {
+    // Direct keyboard rotation on the active (nearest) tower
+    if (tower === state.activeTower && !state.dragTower) {
+      const rotInput = (state.keys.rotateCW ? 1 : 0) - (state.keys.rotateCCW ? 1 : 0);
+      if (rotInput !== 0) {
+        const manualSpeed = 12;
+        tower.speed += (rotInput * manualSpeed - tower.speed) * (1 - Math.exp(-10 * dt));
+        tower.pulse = Math.min(1, tower.pulse + dt * 2.5);
+        state.score += 18 * dt;
+      }
+    }
+
     // Player draft boosts rotor when passing near the tower
     const dist = Math.abs(player.x - tower.x);
-    if (dist < 0.075 && Math.abs(player.vx) > 0.05) {
+    if (dist < 0.075 && Math.abs(player.vx) > 0.05 && tower !== state.dragTower) {
       tower.speed = Math.min(18, tower.speed + Math.abs(player.vx) * 28 * dt);
       tower.pulse = Math.min(1, tower.pulse + dt * 3);
     }
 
-    // Smoothly decay speed back to ambient geothermal breeze
-    const breeze = tower.baseSpeed + Math.sin(state.time * 0.7 + tower.x * 5) * 0.6;
-    tower.speed += (breeze - tower.speed) * (1 - Math.exp(-1.4 * dt));
-    tower.angle += tower.speed * dt;
+    // Skip ambient breeze decay while player is dragging this rotor directly
+    if (tower !== state.dragTower) {
+      const breeze = tower.baseSpeed + Math.sin(state.time * 0.7 + tower.x * 5) * 0.6;
+      tower.speed += (breeze - tower.speed) * (1 - Math.exp(-1.4 * dt));
+      tower.angle += tower.speed * dt;
+    }
+
     tower.pulse = Math.max(0, tower.pulse - dt * 1.6);
   }
 }
@@ -515,6 +553,19 @@ function drawTower(tower) {
   ctx.moveTo(cx, topY);
   ctx.lineTo(cx, mastTopY);
   ctx.stroke();
+
+  // Subtle dashed halo indicating the active/selectable rotor for keyboard/mouse rotation
+  if (tower === state.activeTower || tower === state.dragTower) {
+    ctx.save();
+    ctx.strokeStyle = tower.hue;
+    ctx.globalAlpha = tower === state.dragTower ? 0.75 : 0.35;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(cx, mastTopY, tw * 1.15, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // Interactive energy ring pulse
   if (tower.pulse > 0.02) {
@@ -794,23 +845,59 @@ function handlePointerMove(event) {
   const normX = (event.clientX - rect.left) / rect.width;
   const normY = (event.clientY - rect.top) / rect.height;
 
-  canvas.style.cursor = getTowerAtPoint(normX, normY) ? "pointer" : "ns-resize";
+  if (state.dragTower) {
+    const dx = event.clientX - state.lastDragX;
+    state.lastDragX = event.clientX;
+    if (Math.abs(dx) > 0.5) {
+      state.dragMoved = true;
+      const deltaAngle = dx * 0.045;
+      state.dragTower.angle += deltaAngle;
+      state.dragTower.speed = Math.max(-22, Math.min(22, deltaAngle * 42));
+      state.dragTower.pulse = 0.85;
+      if (state.running) {
+        state.score += Math.abs(deltaAngle) * 2;
+      }
+    }
+    canvas.style.cursor = "grabbing";
+    return;
+  }
+
+  canvas.style.cursor = getTowerAtPoint(normX, normY) ? "grab" : "ns-resize";
 
   if (!state.running) return;
   state.desiredPhase = (normY - 0.5) * Math.PI * 4;
 }
 
 function handlePointerDown(event) {
-  if (!state.running) return;
   const rect = canvas.getBoundingClientRect();
   const normX = (event.clientX - rect.left) / rect.width;
   const normY = (event.clientY - rect.top) / rect.height;
 
   const hitTower = getTowerAtPoint(normX, normY);
   if (hitTower) {
-    boostTower(hitTower);
+    state.dragTower = hitTower;
+    state.activeTower = hitTower;
+    state.lastDragX = event.clientX;
+    state.dragMoved = false;
+    canvas.style.cursor = "grabbing";
+    canvas.setPointerCapture(event.pointerId);
+    return;
   }
+
+  if (!state.running) return;
   state.desiredPhase = (normY - 0.5) * Math.PI * 4;
+}
+
+function handlePointerUp(event) {
+  if (!state.dragTower) return;
+  if (!state.dragMoved && state.running) {
+    boostTower(state.dragTower);
+  }
+  state.dragTower = null;
+  if (canvas.hasPointerCapture(event.pointerId)) {
+    canvas.releasePointerCapture(event.pointerId);
+  }
+  canvas.style.cursor = "grab";
 }
 
 startBtn.addEventListener("click", startGame);
@@ -818,6 +905,8 @@ resetBtn.addEventListener("click", resetGame);
 
 canvas.addEventListener("pointermove", handlePointerMove);
 canvas.addEventListener("pointerdown", handlePointerDown);
+canvas.addEventListener("pointerup", handlePointerUp);
+canvas.addEventListener("pointercancel", handlePointerUp);
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
@@ -828,6 +917,12 @@ window.addEventListener("keydown", (event) => {
   }
   if (event.key === "Shift") {
     state.keys.run = true;
+  }
+  if (event.key === "q" || event.key === "Q" || event.key === "j" || event.key === "J") {
+    state.keys.rotateCCW = true;
+  }
+  if (event.key === "e" || event.key === "E" || event.key === "l" || event.key === "L") {
+    state.keys.rotateCW = true;
   }
   if (
     event.key === " " ||
@@ -854,6 +949,12 @@ window.addEventListener("keyup", (event) => {
   }
   if (event.key === "Shift") {
     state.keys.run = false;
+  }
+  if (event.key === "q" || event.key === "Q" || event.key === "j" || event.key === "J") {
+    state.keys.rotateCCW = false;
+  }
+  if (event.key === "e" || event.key === "E" || event.key === "l" || event.key === "L") {
+    state.keys.rotateCW = false;
   }
   if (
     event.key === " " ||
