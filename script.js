@@ -101,6 +101,22 @@ const LEVEL_PLATFORMS = [
   ],
 ];
 
+const LEVEL_VENTS = [
+  // Level 1: Relaxed eruption timings
+  [
+    { x: 0.15, y: 0.71, power: 1.0, timer: 1.5, cycle: 7.5, warnDuration: 1.6, eruptDuration: 1.4, phase: "calm" },
+    { x: 0.43, y: 0.73, power: 0.85, timer: 4.0, cycle: 8.5, warnDuration: 1.6, eruptDuration: 1.3, phase: "calm" },
+    { x: 0.78, y: 0.70, power: 1.1, timer: 6.2, cycle: 9.0, warnDuration: 1.8, eruptDuration: 1.5, phase: "calm" },
+  ],
+  // Level 2: Tighter, faster geyser eruption timings
+  [
+    { x: 0.15, y: 0.71, power: 1.15, timer: 0.8, cycle: 4.4, warnDuration: 0.9, eruptDuration: 1.6, phase: "calm" },
+    { x: 0.36, y: 0.73, power: 1.05, timer: 2.3, cycle: 4.8, warnDuration: 0.9, eruptDuration: 1.5, phase: "calm" },
+    { x: 0.64, y: 0.72, power: 1.15, timer: 3.7, cycle: 4.6, warnDuration: 0.9, eruptDuration: 1.6, phase: "calm" },
+    { x: 0.85, y: 0.70, power: 1.2, timer: 1.4, cycle: 5.0, warnDuration: 0.95, eruptDuration: 1.6, phase: "calm" },
+  ],
+];
+
 // Two distinct wind calibration puzzle levels
 const LEVELS = [
   {
@@ -116,13 +132,13 @@ const LEVELS = [
   },
   {
     name: "Level 2: Split-Lane Surge",
-    description: "Dual-lane challenge! Calibrate all 6 lower and upper towers under strong steam surges (±2.5 m/s).",
-    targets: [13.5, 10.5, 15.0, 12.0, 16.0, 11.0],
-    tolerance: 2.5,
-    steamBase: 86,
-    steamAmp: 22,
-    steamFreq: 0.78,
-    lockDuration: 1.4,
+    description: "High-difficulty challenge! Tighter ±1.4 m/s tolerance, heavy steam surges, and rapid geyser eruptions.",
+    targets: [14.5, 10.0, 16.0, 12.5, 17.0, 11.0],
+    tolerance: 1.4,
+    steamBase: 92,
+    steamAmp: 28,
+    steamFreq: 1.05,
+    lockDuration: 2.0,
     showTutorial: false,
   },
 ];
@@ -345,6 +361,7 @@ function resetGame(levelIdx = 0) {
   const level = getCurrentLevel();
   environment.towers = LEVEL_TOWERS[levelIdx].map((t) => ({ ...t }));
   environment.platforms = LEVEL_PLATFORMS[levelIdx].map((p) => ({ ...p }));
+  environment.vents = LEVEL_VENTS[levelIdx].map((v) => ({ ...v }));
   environment.towers.forEach((tower, i) => {
     tower.speed = tower.baseSpeed;
     tower.pulse = 0;
