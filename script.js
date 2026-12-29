@@ -5,6 +5,9 @@ const scoreEl = document.getElementById("score");
 const phaseEl = document.getElementById("phase");
 const steamPressureEl = document.getElementById("steamPressure");
 const windSpeedEl = document.getElementById("windSpeed");
+const levelEl = document.getElementById("level");
+const overlayTitleEl = overlayEl.querySelector("h2");
+const overlayDescEl = overlayEl.querySelector("p");
 const overlayEl = document.getElementById("overlay");
 const startBtn = document.getElementById("startBtn");
 const resetBtn = document.getElementById("resetBtn");
@@ -37,9 +40,40 @@ const state = {
   dragMoved: false,
   steamPressure: 65, // kPa
   windSpeed: 0, // m/s
+  levelIndex: 0,
+  lockProgress: 0, // 0..1 when all towers are calibrated
+  levelCleared: false,
   lastTimestamp: 0,
   rafId: null,
 };
+
+// Two distinct wind calibration puzzle levels
+const LEVELS = [
+  {
+    name: "Level 1: Harmonic Breeze",
+    description: "Align all three rotors to their target wind speeds (±2.5 m/s) and hold steady to unlock Level 2.",
+    targets: [9.5, 12.0, 8.5],
+    tolerance: 2.5,
+    steamBase: 70,
+    steamAmp: 16,
+    steamFreq: 0.45,
+    lockDuration: 1.2,
+  },
+  {
+    name: "Level 2: Thermal Surge",
+    description: "Stronger steam surges! Calibrate all three towers to the tighter asymmetric targets (±2.0 m/s).",
+    targets: [14.5, 10.0, 16.5],
+    tolerance: 2.0,
+    steamBase: 88,
+    steamAmp: 24,
+    steamFreq: 0.85,
+    lockDuration: 1.5,
+  },
+];
+
+function getCurrentLevel() {
+  return LEVELS[state.levelIndex];
+}
 
 // Player character state (normalized x/y, velocities in normalized units/sec)
 const player = {
@@ -140,10 +174,23 @@ function updateHUD() {
   phaseEl.textContent = `${degrees}°`;
   steamPressureEl.textContent = `${Math.round(state.steamPressure)} kPa`;
   windSpeedEl.textContent = `${state.windSpeed.toFixed(1)} m/s`;
+  levelEl.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
 }
 
-function resetGame() {
-  state.score = 0;
+function showOverlay(title, desc, buttonText) {
+  overlayTitleEl.textContent = title;
+  overlayDescEl.textContent = desc;
+  startBtn.textContent = buttonText;
+  overlayEl.classList.remove("hidden");
+}
+
+function resetGame(levelIdx = 0) {
+  state.levelIndex = levelIdx;
+  state.lockProgress = 0;
+  state.levelCleared = false;
+  if (levelIdx === 0) {
+    state.score = 0;
+  }
   state.playerPhase = 0;
   state.desiredPhase = 0;
   state.targetPhase = Math.random() * Math.PI * 2;
@@ -159,11 +206,24 @@ function resetGame() {
   player.squash = 1;
   player.state = "idle";
   player.jumpQueued = false;
+
+  const level = getCurrentLevel();
+  environment.towers.forEach((tower, i) => {
+    tower.speed = tower.baseSpeed;
+    tower.pulse = 0;
+    tower.targetWind = level.targets[i];
+    tower.calibrated = false;
+  });
+
   updateHUD();
   draw();
 }
 
 function startGame() {
+  if (state.levelCleared) {
+    const nextIdx = state.levelIndex + 1 < LEVELS.length ? state.levelIndex + 1 : 0;
+    resetGame(nextIdx);
+  }
   if (state.running) return;
   state.running = true;
   overlayEl.classList.add("hidden");
@@ -281,20 +341,25 @@ function calculateTowerWindSpeed(tower) {
 }
 
 function updateTowers(dt) {
+  const level = getCurrentLevel();
   const nearest = getNearestTower();
   if (!state.dragTower) {
     state.activeTower = nearest;
   }
 
-  // Oscillating geothermal steam pressure (40 - 110 kPa)
+  // Dynamic geothermal steam pressure based on current level
   state.steamPressure =
-    75 +
-    Math.sin(state.time * 0.55) * 20 +
-    Math.sin(state.time * 1.3) * 10;
+    level.steamBase +
+    Math.sin(state.time * level.steamFreq) * level.steamAmp +
+    Math.sin(state.time * level.steamFreq * 2.1) * (level.steamAmp * 0.4);
 
   let totalWind = 0;
+  let allCalibrated = true;
 
-  for (const tower of environment.towers) {
+  for (let i = 0; i < environment.towers.length; i++) {
+    const tower = environment.towers[i];
+    tower.targetWind = level.targets[i];
+
     // Direct keyboard rotation on the active (nearest) tower
     if (tower === state.activeTower && !state.dragTower) {
       const rotInput = (state.keys.rotateCW ? 1 : 0) - (state.keys.rotateCCW ? 1 : 0);
@@ -322,11 +387,43 @@ function updateTowers(dt) {
     }
 
     tower.windSpeed = calculateTowerWindSpeed(tower);
+    tower.calibrated = Math.abs(tower.windSpeed - tower.targetWind) <= level.tolerance;
+    if (!tower.calibrated) {
+      allCalibrated = false;
+    }
+
     totalWind += tower.windSpeed;
     tower.pulse = Math.max(0, tower.pulse - dt * 1.6);
   }
 
   state.windSpeed = totalWind / environment.towers.length;
+
+  // Fill calibration lock progress when all towers are within target tolerance
+  if (allCalibrated && !state.levelCleared) {
+    state.lockProgress = Math.min(1, state.lockProgress + dt / level.lockDuration);
+    if (state.lockProgress >= 1) {
+      state.levelCleared = true;
+      state.running = false;
+      state.score += 250 * (state.levelIndex + 1);
+      updateHUD();
+      if (state.levelIndex + 1 < LEVELS.length) {
+        const nextLevel = LEVELS[state.levelIndex + 1];
+        showOverlay(
+          `${level.name} Complete!`,
+          nextLevel.description,
+          "Start Level 2"
+        );
+      } else {
+        showOverlay(
+          "All Puzzles Calibrated!",
+          `You stabilized the geothermal interferometer field with a score of ${Math.floor(state.score)}.`,
+          "Play Again"
+        );
+      }
+    }
+  } else if (!state.levelCleared) {
+    state.lockProgress = Math.max(0, state.lockProgress - dt * 0.6);
+  }
 }
 
 function boostTower(tower, amount = 9) {
@@ -657,14 +754,14 @@ function drawTower(tower) {
     drawAnemometerCup(cx, mastTopY, cup, cupRadius, tower.hue);
   }
 
-  // Live wind speed readout above the active or dragged tower
-  if (tower === state.activeTower || tower === state.dragTower) {
-    const labelY = mastTopY - tw * 1.45;
-    ctx.font = `600 ${Math.max(10, Math.round(view.width * 0.014))}px system-ui, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.fillStyle = tower.hue;
-    ctx.fillText(`${(tower.windSpeed || 0).toFixed(1)} m/s`, cx, labelY);
-  }
+  // Calibration readout above every tower (current / target m/s)
+  const labelY = mastTopY - tw * 1.45;
+  ctx.font = `600 ${Math.max(10, Math.round(view.width * 0.0135))}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = tower.calibrated ? "#34d399" : tower.hue;
+  const cur = (tower.windSpeed || 0).toFixed(1);
+  const tgt = (tower.targetWind || 0).toFixed(1);
+  ctx.fillText(tower.calibrated ? `✓ ${cur} / ${tgt}` : `${cur} / ${tgt}`, cx, labelY);
 }
 
 function drawAnemometerCup(cx, hubY, cup, cupRadius, hue) {
