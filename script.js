@@ -54,6 +54,11 @@ const state = {
   levelIndex: 0,
   lockProgress: 0, // 0..1 when all towers are calibrated
   levelCleared: false,
+  tutorial: {
+    moved: false,
+    jumpedOrDashed: false,
+    interacted: false,
+  },
   lastTimestamp: 0,
   rafId: null,
 };
@@ -61,14 +66,15 @@ const state = {
 // Two distinct wind calibration puzzle levels
 const LEVELS = [
   {
-    name: "Level 1: Harmonic Breeze",
-    description: "Align all three rotors to their target wind speeds (±2.5 m/s) and hold steady to unlock Level 2.",
-    targets: [9.5, 12.0, 8.5],
-    tolerance: 2.5,
-    steamBase: 70,
-    steamAmp: 16,
-    steamFreq: 0.45,
-    lockDuration: 1.2,
+    name: "Level 1: Easy Tutorial",
+    description: "Follow the on-screen tutorial to move, jump, and calibrate all three anemometer towers (±3.5 m/s).",
+    targets: [8.5, 10.0, 9.0],
+    tolerance: 3.5,
+    steamBase: 60,
+    steamAmp: 10,
+    steamFreq: 0.35,
+    lockDuration: 1.0,
+    showTutorial: true,
   },
   {
     name: "Level 2: Thermal Surge",
@@ -79,6 +85,7 @@ const LEVELS = [
     steamAmp: 24,
     steamFreq: 0.85,
     lockDuration: 1.5,
+    showTutorial: false,
   },
 ];
 
@@ -272,6 +279,7 @@ function resetGame(levelIdx = 0) {
   state.calibratedCount = 0;
   if (levelIdx === 0) {
     state.score = 0;
+    state.tutorial = { moved: false, jumpedOrDashed: false, interacted: false };
   }
   state.playerPhase = 0;
   state.desiredPhase = 0;
@@ -331,6 +339,13 @@ function updatePlayer(dt) {
 
   // Dash cooldown
   player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+
+  if (moveDir !== 0) {
+    state.tutorial.moved = true;
+  }
+  if (player.dashTimer > 0) {
+    state.tutorial.jumpedOrDashed = true;
+  }
 
   // Trigger high-speed dash if queued, off cooldown, and at least one battery cell is full
   const hasFullCell = state.batteries[1] >= 100 || state.batteries[0] >= 100;
@@ -394,6 +409,7 @@ function updatePlayer(dt) {
       player.vy = jumpVelocity;
       player.onGround = false;
       player.squash = 1.22; // stretch on takeoff
+      state.tutorial.jumpedOrDashed = true;
     }
     player.jumpQueued = false;
 
@@ -568,6 +584,7 @@ function interactWithTower(tower) {
   tower.pulse = 1;
   state.battery = Math.max(0, state.battery - 4);
   state.score += 15;
+  state.tutorial.interacted = true;
 }
 
 function calculateTowerWindSpeed(tower) {
@@ -1334,6 +1351,44 @@ function drawPlatformsAndWalls() {
   }
 }
 
+function drawTutorialBanner() {
+  const level = getCurrentLevel();
+  if (!level.showTutorial || !state.running) return;
+
+  let text = "";
+  if (!state.tutorial.moved) {
+    text = "Tutorial 1/4: Press A / D (or ← / →) to walk to the first tower";
+  } else if (!state.tutorial.jumpedOrDashed) {
+    text = "Tutorial 2/4: Press Space / W to jump or C / X to dash";
+  } else if (!state.tutorial.interacted) {
+    text = "Tutorial 3/4: Walk up to a tower & press F (or Q/E / Drag) to tune its rotor";
+  } else {
+    text = `Tutorial 4/4: Match all 3 towers to their target wind speeds (${state.calibratedCount}/3)`;
+  }
+
+  const fontSize = Math.max(11, Math.round(view.width * 0.0155));
+  ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+  const padX = 16;
+  const pillW = Math.min(view.width - 28, ctx.measureText(text).width + padX * 2);
+  const pillH = Math.max(26, view.height * 0.062);
+  const x = (view.width - pillW) / 2;
+  const y = 14;
+
+  ctx.fillStyle = "rgba(11, 16, 32, 0.82)";
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, pillW, pillH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#e6ecff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, view.width / 2, y + pillH / 2 + 0.5);
+  ctx.textBaseline = "alphabetic";
+}
+
 function draw() {
   ctx.clearRect(0, 0, view.width, view.height);
 
@@ -1375,6 +1430,8 @@ function draw() {
     ctx.fillStyle = `rgba(249, 115, 22, ${player.hitFlash * 0.22})`;
     ctx.fillRect(0, 0, view.width, view.height);
   }
+
+  drawTutorialBanner();
 
   // Alignment bar
   const barWidth = Math.min(260, view.width * 0.35);
