@@ -122,9 +122,9 @@ const environment = {
     { x: 0.93, y: 0.79, w: 0.09, h: 0.10, seed: 5 },
   ],
   vents: [
-    { x: 0.15, y: 0.71, power: 1.0 },
-    { x: 0.43, y: 0.73, power: 0.85 },
-    { x: 0.78, y: 0.70, power: 1.1 },
+    { x: 0.15, y: 0.71, power: 1.0, timer: 1.5, cycle: 7.5, warnDuration: 1.6, eruptDuration: 1.4, phase: "calm" },
+    { x: 0.43, y: 0.73, power: 0.85, timer: 4.0, cycle: 8.5, warnDuration: 1.6, eruptDuration: 1.3, phase: "calm" },
+    { x: 0.78, y: 0.70, power: 1.1, timer: 6.2, cycle: 9.0, warnDuration: 1.8, eruptDuration: 1.5, phase: "calm" },
   ],
   towers: [
     { x: 0.29, y: 0.68, w: 0.042, h: 0.24, hue: "#38bdf8", angle: 0, speed: 2.2, baseSpeed: 2.2, pulse: 0 },
@@ -148,10 +148,44 @@ function spawnSteamParticle(vent) {
 }
 
 function updateSteam(dt) {
-  // Periodically emit steam from each vent
+  // Update timed geyser eruption cycles and emit steam accordingly
   for (const vent of environment.vents) {
-    if (Math.random() < dt * 7 * vent.power) {
-      spawnSteamParticle(vent);
+    vent.timer = (vent.timer + dt) % vent.cycle;
+    const warnStart = vent.cycle - vent.warnDuration - vent.eruptDuration;
+    const eruptStart = vent.cycle - vent.eruptDuration;
+
+    if (vent.timer >= eruptStart) {
+      vent.phase = "erupting";
+      // Dense pressurized eruption steam particles
+      if (Math.random() < dt * 28 * vent.power) {
+        environment.steam.push({
+          x: vent.x + (Math.random() - 0.5) * 0.022,
+          y: vent.y - 0.01,
+          vx: (Math.random() - 0.5) * 0.035,
+          vy: -(0.34 + Math.random() * 0.22) * vent.power,
+          r: 0.016 + Math.random() * 0.016,
+          growth: 0.055 + Math.random() * 0.035,
+          life: 0,
+          maxLife: 0.9 + Math.random() * 0.6,
+        });
+      }
+      // Updraft launches player upward if standing over an erupting geyser
+      if (Math.abs(player.x - vent.x) < 0.045 && player.y >= vent.y - 0.25 && player.dashTimer <= 0) {
+        player.vy = Math.min(player.vy, -0.78);
+        player.onGround = false;
+        player.squash = 1.2;
+      }
+    } else if (vent.timer >= warnStart) {
+      vent.phase = "warning";
+      // Faster warning steam puffs
+      if (Math.random() < dt * 14 * vent.power) {
+        spawnSteamParticle(vent);
+      }
+    } else {
+      vent.phase = "calm";
+      if (Math.random() < dt * 6 * vent.power) {
+        spawnSteamParticle(vent);
+      }
     }
   }
 
@@ -760,6 +794,47 @@ function drawVents() {
     const cy = vent.y * h;
     const r = Math.max(8, w * 0.018);
 
+    // Warning ground ring & icon before eruption
+    if (vent.phase === "warning") {
+      const flash = 0.5 + 0.5 * Math.sin(state.time * 18);
+      ctx.strokeStyle = `rgba(251, 146, 60, ${0.45 + flash * 0.5})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 2, r * (1.8 + flash * 0.7), r * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Floating warning badge
+      const wy = cy - r * 2.8 - flash * 4;
+      ctx.fillStyle = "#f97316";
+      ctx.beginPath();
+      ctx.moveTo(cx, wy - 8);
+      ctx.lineTo(cx + 8, wy + 6);
+      ctx.lineTo(cx - 8, wy + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 9px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("!", cx, wy + 4);
+    }
+
+    // Pressurized geyser column during eruption
+    if (vent.phase === "erupting") {
+      const colH = h * (0.34 + 0.05 * Math.sin(state.time * 28)) * vent.power;
+      const grad = ctx.createLinearGradient(cx, cy, cx, cy - colH);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.78)");
+      grad.addColorStop(0.35, "rgba(186, 230, 253, 0.52)");
+      grad.addColorStop(1, "rgba(226, 232, 240, 0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cx - r * 0.65, cy - r * 0.45);
+      ctx.lineTo(cx - r * 1.45, cy - colH);
+      ctx.lineTo(cx + r * 1.45, cy - colH);
+      ctx.lineTo(cx + r * 0.65, cy - r * 0.45);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Fissure cone
     ctx.fillStyle = "#1f2430";
     ctx.beginPath();
@@ -770,9 +845,20 @@ function drawVents() {
     ctx.closePath();
     ctx.fill();
 
-    // Glowing vent opening
-    const pulse = 0.75 + Math.sin(state.time * 4 + cx) * 0.25;
-    ctx.fillStyle = `rgba(251, 146, 60, ${0.55 * pulse})`;
+    // Glowing vent opening (intensifies during warning & eruption)
+    const pulse =
+      vent.phase === "erupting"
+        ? 1.0
+        : vent.phase === "warning"
+        ? 0.75 + Math.sin(state.time * 18) * 0.25
+        : 0.75 + Math.sin(state.time * 4 + cx) * 0.25;
+    const ventColor =
+      vent.phase === "erupting"
+        ? `rgba(186, 230, 253, ${0.9 * pulse})`
+        : vent.phase === "warning"
+        ? `rgba(249, 115, 22, ${0.95 * pulse})`
+        : `rgba(251, 146, 60, ${0.55 * pulse})`;
+    ctx.fillStyle = ventColor;
     ctx.beginPath();
     ctx.ellipse(cx, cy - r * 0.52, r * 0.52, r * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
