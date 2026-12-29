@@ -20,7 +20,87 @@ const overlayDescEl = overlayEl.querySelector("p");
 const overlayEl = document.getElementById("overlay");
 const startBtn = document.getElementById("startBtn");
 const pauseBtn = document.getElementById("pauseBtn");
+const muteBtn = document.getElementById("muteBtn");
 const resetBtn = document.getElementById("resetBtn");
+
+// Zero-dependency Web Audio API engine (background ambient music + SFX)
+const audio = {
+  ctx: null,
+  muted: false,
+  musicTimer: null,
+  chordStep: 0,
+};
+
+function ensureAudio() {
+  if (!audio.ctx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    audio.ctx = new AudioCtx();
+  }
+  if (audio.ctx.state === "suspended") {
+    audio.ctx.resume().catch(() => {});
+  }
+  return audio.ctx;
+}
+
+function playTone(freq, duration = 0.14, type = "sine", volume = 0.08, slideTo = null) {
+  if (audio.muted) return;
+  const ac = ensureAudio();
+  if (!ac) return;
+  const now = ac.currentTime;
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  if (slideTo !== null) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + duration);
+  }
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.connect(gain);
+  gain.connect(ac.destination);
+  osc.start(now);
+  osc.stop(now + duration);
+}
+
+const sfx = {
+  jump: () => playTone(260, 0.16, "triangle", 0.07, 520),
+  dash: () => playTone(520, 0.18, "sawtooth", 0.05, 160),
+  interact: () => playTone(440, 0.1, "sine", 0.06, 660),
+  calibrated: () => {
+    playTone(523.25, 0.18, "sine", 0.07);
+    setTimeout(() => playTone(659.25, 0.22, "sine", 0.07), 90);
+  },
+  hazard: () => playTone(180, 0.28, "sawtooth", 0.08, 70),
+  victory: () => {
+    [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => {
+      setTimeout(() => playTone(n, 0.35, "triangle", 0.08), i * 110);
+    });
+  },
+  gameover: () => {
+    [330, 261.63, 196].forEach((n, i) => {
+      setTimeout(() => playTone(n, 0.32, "sawtooth", 0.06), i * 160);
+    });
+  },
+};
+
+function startMusicLoop() {
+  if (audio.musicTimer) return;
+  const chords = [
+    [146.83, 220.0, 261.63], // Dm
+    [130.81, 196.0, 246.94], // C
+    [116.54, 174.61, 220.0], // Bb
+    [130.81, 196.0, 261.63], // C
+  ];
+  audio.musicTimer = setInterval(() => {
+    if (audio.muted || !state.running) return;
+    const ac = ensureAudio();
+    if (!ac) return;
+    const chord = chords[audio.chordStep % chords.length];
+    audio.chordStep++;
+    chord.forEach((freq) => playTone(freq, 2.2, "sine", 0.022));
+  }, 2400);
+}
 
 // Logical canvas size (CSS pixels), updated dynamically on resize
 const view = {
@@ -208,6 +288,13 @@ const environment = {
     { x: 0.82, y: 0.67, w: 0.038, h: 0.21, hue: "#fbbf24", angle: 2.6, speed: 2.0, baseSpeed: 2.0, pulse: 0 },
   ],
   steam: [],
+  streams: Array.from({ length: 7 }, (_, i) => ({
+    x: (i / 7) * 1.1 - 0.1,
+    y: 0.18 + (i % 4) * 0.16,
+    len: 0.12 + (i % 3) * 0.05,
+    speed: 0.09 + (i % 3) * 0.045,
+    amp: 0.012 + (i % 2) * 0.006,
+  })),
 };
 
 function spawnSteamParticle(vent) {
@@ -221,6 +308,16 @@ function spawnSteamParticle(vent) {
     life: 0,
     maxLife: 2.2 + Math.random() * 1.4,
   });
+}
+
+function updateStreams(dt) {
+  const windFactor = 0.7 + state.windSpeed * 0.08;
+  for (const s of environment.streams) {
+    s.x += s.speed * windFactor * dt;
+    if (s.x - s.len > 1.05) {
+      s.x = -0.15;
+    }
+  }
 }
 
 function updateSteam(dt) {
@@ -413,6 +510,8 @@ function startGame() {
   state.running = true;
   pauseBtn.textContent = "Pause";
   overlayEl.classList.add("hidden");
+  ensureAudio();
+  startMusicLoop();
   state.lastTimestamp = performance.now();
   state.rafId = requestAnimationFrame(gameLoop);
 }
@@ -436,6 +535,7 @@ function triggerGameOver(reason = "Suit integrity reached 0 in the boiling geoth
   state.mode = "gameover";
   state.running = false;
   pauseBtn.textContent = "Pause";
+  sfx.gameover();
   showOverlay("Game Over", reason, "Restart Level");
 }
 
@@ -478,6 +578,7 @@ function updatePlayer(dt) {
     }
     state.battery = (state.batteries[0] + state.batteries[1]) / 2;
     // Burst of wind sparks on dash start
+    sfx.dash();
     for (let i = 0; i < 10; i++) {
       player.dashParticles.push({
         x: player.x,
@@ -523,6 +624,7 @@ function updatePlayer(dt) {
       player.onGround = false;
       player.squash = 1.22; // stretch on takeoff
       state.tutorial.jumpedOrDashed = true;
+      sfx.jump();
     }
     player.jumpQueued = false;
 
@@ -633,6 +735,7 @@ function updatePlayer(dt) {
         player.hazardCooldown = 0.9;
         player.hitFlash = 1;
         state.integrity = Math.max(0, state.integrity - 1);
+        sfx.hazard();
         // Drain a bit of active battery cell on hazard hit
         if (state.batteries[1] > 0) {
           state.batteries[1] = Math.max(0, state.batteries[1] - 25);
@@ -706,6 +809,7 @@ function interactWithTower(tower) {
   state.battery = Math.max(0, state.battery - 4);
   state.score += 15;
   state.tutorial.interacted = true;
+  sfx.interact();
 }
 
 function calculateTowerWindSpeed(tower) {
@@ -836,8 +940,12 @@ function updateTowers(dt) {
       tower.angle += tower.speed * dt;
     }
 
+    const prevCalibrated = tower.calibrated;
     tower.windSpeed = calculateTowerWindSpeed(tower);
     tower.calibrated = Math.abs(tower.windSpeed - tower.targetWind) <= level.tolerance;
+    if (tower.calibrated && !prevCalibrated) {
+      sfx.calibrated();
+    }
     if (tower.calibrated) {
       calibratedCount++;
     } else {
@@ -880,6 +988,7 @@ function updateTowers(dt) {
       }
       state.victoryTimer = 1.65;
       spawnVictoryBurst();
+      sfx.victory();
       updateHUD();
     }
   } else if (!state.levelCleared) {
@@ -931,6 +1040,7 @@ function update(dt) {
 
   updatePlayer(dt);
   updateTowers(dt);
+  updateStreams(dt);
   updateSteam(dt);
   updateVictory(dt);
   updateHUD();
@@ -1236,6 +1346,19 @@ function drawTower(tower) {
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, mastTopY, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Spinning rotor motion-blur arc when turning quickly
+  const absSpin = Math.abs(tower.speed);
+  if (absSpin > 4.2) {
+    const blurAlpha = Math.min(0.55, (absSpin - 4.2) * 0.05);
+    ctx.strokeStyle = tower.hue;
+    ctx.globalAlpha = blurAlpha;
+    ctx.lineWidth = Math.max(2, tw * 0.09);
+    ctx.beginPath();
+    ctx.ellipse(cx, mastTopY, armSpan * 0.96, tw * 0.2, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
@@ -1657,10 +1780,41 @@ function drawTutorialBanner() {
   ctx.textBaseline = "alphabetic";
 }
 
+function drawStreams() {
+  const { width: w, height: h } = view;
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = "round";
+
+  for (const s of environment.streams) {
+    const startX = s.x * w;
+    const endX = (s.x + s.len) * w;
+    const baseY = s.y * h;
+    const amp = s.amp * h;
+
+    const grad = ctx.createLinearGradient(startX, baseY, endX, baseY);
+    grad.addColorStop(0, "rgba(186, 230, 253, 0)");
+    grad.addColorStop(0.5, "rgba(186, 230, 253, 0.22)");
+    grad.addColorStop(1, "rgba(186, 230, 253, 0)");
+
+    ctx.strokeStyle = grad;
+    ctx.beginPath();
+    const steps = 12;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = startX + (endX - startX) * t;
+      const y = baseY + Math.sin(t * Math.PI * 2 + state.time * 2.5 + s.y * 10) * amp;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+}
+
 function draw() {
   ctx.clearRect(0, 0, view.width, view.height);
 
   drawBackdrop();
+  drawStreams();
   drawPools();
   drawPlatformsAndWalls();
 
@@ -1789,6 +1943,10 @@ function handlePointerUp(event) {
 
 startBtn.addEventListener("click", startGame);
 pauseBtn.addEventListener("click", togglePause);
+muteBtn.addEventListener("click", () => {
+  audio.muted = !audio.muted;
+  muteBtn.textContent = audio.muted ? "Audio: Off" : "Audio: On";
+});
 resetBtn.addEventListener("click", () => {
   resetGame(0);
   showOverlay(
