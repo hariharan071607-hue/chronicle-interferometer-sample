@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chronicle Interferometer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-container">
+    <header class="hud">
+      <div class="hud-item">
+        <span class="label">Score</span>
+        <span id="score">0</span>
+      </div>
+      <h1 class="title">Chronicle Interferometer</h1>
+      <div class="hud-item">
+        <span class="label">Phase</span>
+        <span id="phase">0°</span>
+      </div>
+    </header>
+
+    <main class="canvas-wrapper">
+      <canvas id="gameCanvas" width="800" height="500"></canvas>
+      <div id="overlay" class="overlay">
+        <h2>Ready to Align</h2>
+        <p>Move the mouse or use Arrow Keys / W &amp; S to align the interferometer mirror with the target resonance.</p>
+        <button id="startBtn" type="button">Start Game</button>
+      </div>
+    </main>
+
+    <footer class="controls">
+      <span>Controls: <strong>Mouse / ↑ ↓ / W S</strong> to adjust phase</span>
+      <button id="resetBtn" type="button">Reset</button>
+    </footer>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
