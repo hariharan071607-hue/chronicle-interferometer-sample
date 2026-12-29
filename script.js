@@ -66,6 +66,41 @@ const state = {
   rafId: null,
 };
 
+const LEVEL_TOWERS = [
+  // Level 1: Easy single-lane layout (3 towers)
+  [
+    { x: 0.29, y: 0.68, w: 0.042, h: 0.24, hue: "#38bdf8", angle: 0, speed: 2.2, baseSpeed: 2.2, pulse: 0 },
+    { x: 0.56, y: 0.66, w: 0.052, h: 0.30, hue: "#34d399", angle: 1.4, speed: 2.8, baseSpeed: 2.8, pulse: 0 },
+    { x: 0.82, y: 0.67, w: 0.038, h: 0.21, hue: "#fbbf24", angle: 2.6, speed: 2.0, baseSpeed: 2.0, pulse: 0 },
+  ],
+  // Level 2: Challenging split-lane layout (6 towers: 3 lower + 3 upper)
+  [
+    // Lower lane
+    { x: 0.18, y: 0.74, w: 0.036, h: 0.20, hue: "#38bdf8", angle: 0.2, speed: 2.4, baseSpeed: 2.4, pulse: 0 },
+    { x: 0.50, y: 0.74, w: 0.040, h: 0.22, hue: "#34d399", angle: 1.5, speed: 2.9, baseSpeed: 2.9, pulse: 0 },
+    { x: 0.82, y: 0.74, w: 0.036, h: 0.20, hue: "#fbbf24", angle: 2.7, speed: 2.2, baseSpeed: 2.2, pulse: 0 },
+    // Upper lane (on elevated platforms)
+    { x: 0.26, y: 0.52, w: 0.032, h: 0.16, hue: "#a78bfa", angle: 0.9, speed: 3.0, baseSpeed: 3.0, pulse: 0 },
+    { x: 0.52, y: 0.49, w: 0.035, h: 0.17, hue: "#f472b6", angle: 2.1, speed: 2.5, baseSpeed: 2.5, pulse: 0 },
+    { x: 0.76, y: 0.52, w: 0.032, h: 0.16, hue: "#fb923c", angle: 3.3, speed: 3.2, baseSpeed: 3.2, pulse: 0 },
+  ],
+];
+
+const LEVEL_PLATFORMS = [
+  // Level 1 ledges
+  [
+    { x: 0.21, y: 0.62, w: 0.12, h: 0.028 },
+    { x: 0.49, y: 0.57, w: 0.14, h: 0.028 },
+    { x: 0.76, y: 0.61, w: 0.12, h: 0.028 },
+  ],
+  // Level 2 split-lane upper catwalk ledges
+  [
+    { x: 0.26, y: 0.52, w: 0.20, h: 0.028 },
+    { x: 0.52, y: 0.49, w: 0.20, h: 0.028 },
+    { x: 0.76, y: 0.52, w: 0.20, h: 0.028 },
+  ],
+];
+
 // Two distinct wind calibration puzzle levels
 const LEVELS = [
   {
@@ -80,14 +115,14 @@ const LEVELS = [
     showTutorial: true,
   },
   {
-    name: "Level 2: Thermal Surge",
-    description: "Stronger steam surges! Calibrate all three towers to the tighter asymmetric targets (±2.0 m/s).",
-    targets: [14.5, 10.0, 16.5],
-    tolerance: 2.0,
-    steamBase: 88,
-    steamAmp: 24,
-    steamFreq: 0.85,
-    lockDuration: 1.5,
+    name: "Level 2: Split-Lane Surge",
+    description: "Dual-lane challenge! Calibrate all 6 lower and upper towers under strong steam surges (±2.5 m/s).",
+    targets: [13.5, 10.5, 15.0, 12.0, 16.0, 11.0],
+    tolerance: 2.5,
+    steamBase: 86,
+    steamAmp: 22,
+    steamFreq: 0.78,
+    lockDuration: 1.4,
     showTutorial: false,
   },
 ];
@@ -308,6 +343,8 @@ function resetGame(levelIdx = 0) {
   player.dashParticles = [];
 
   const level = getCurrentLevel();
+  environment.towers = LEVEL_TOWERS[levelIdx].map((t) => ({ ...t }));
+  environment.platforms = LEVEL_PLATFORMS[levelIdx].map((p) => ({ ...p }));
   environment.towers.forEach((tower, i) => {
     tower.speed = tower.baseSpeed;
     tower.pulse = 0;
@@ -562,16 +599,20 @@ function updatePlayer(dt) {
 const INTERACT_RADIUS = 0.13;
 
 function getNearbyTowers() {
-  return environment.towers.filter((tower) => Math.abs(player.x - tower.x) <= INTERACT_RADIUS);
+  return environment.towers.filter((tower) => {
+    const dx = Math.abs(player.x - tower.x);
+    const dy = Math.abs(player.y - tower.y);
+    return dx <= INTERACT_RADIUS && dy <= 0.19;
+  });
 }
 
 function getNearestTower() {
   const nearby = getNearbyTowers();
   if (nearby.length === 0) return null;
   let nearest = nearby[0];
-  let bestDist = Math.abs(player.x - nearest.x);
+  let bestDist = Math.hypot(player.x - nearest.x, player.y - nearest.y);
   for (const tower of nearby) {
-    const d = Math.abs(player.x - tower.x);
+    const d = Math.hypot(player.x - tower.x, player.y - tower.y);
     if (d < bestDist) {
       bestDist = d;
       nearest = tower;
