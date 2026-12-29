@@ -1350,6 +1350,10 @@ function drawTower(tower) {
     ctx.globalAlpha = 1;
   }
 
+  // Rotating 3-cup anemometer rotor (pseudo-3D depth sorting)
+  const armSpan = tw * 0.95;
+  const cupRadius = Math.max(4, tw * 0.2);
+
   // Spinning rotor motion-blur arc when turning quickly
   const absSpin = Math.abs(tower.speed);
   if (absSpin > 4.2) {
@@ -1362,10 +1366,6 @@ function drawTower(tower) {
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-
-  // Rotating 3-cup anemometer rotor (pseudo-3D depth sorting)
-  const armSpan = tw * 0.95;
-  const cupRadius = Math.max(4, tw * 0.2);
   const cups = [];
   for (let i = 0; i < 3; i++) {
     const a = tower.angle + (i * Math.PI * 2) / 3;
