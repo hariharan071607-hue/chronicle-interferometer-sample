@@ -5,7 +5,13 @@ const scoreEl = document.getElementById("score");
 const phaseEl = document.getElementById("phase");
 const steamPressureEl = document.getElementById("steamPressure");
 const windSpeedEl = document.getElementById("windSpeed");
+const targetSpeedEl = document.getElementById("targetSpeed");
 const levelEl = document.getElementById("level");
+const levelNameEl = document.getElementById("levelName");
+const batteryBarEl = document.getElementById("batteryBar");
+const batteryTextEl = document.getElementById("batteryText");
+const progressBarEl = document.getElementById("progressBar");
+const progressTextEl = document.getElementById("progressText");
 const overlayTitleEl = overlayEl.querySelector("h2");
 const overlayDescEl = overlayEl.querySelector("p");
 const overlayEl = document.getElementById("overlay");
@@ -40,6 +46,8 @@ const state = {
   dragMoved: false,
   steamPressure: 65, // kPa
   windSpeed: 0, // m/s
+  battery: 100, // 0..100 %
+  calibratedCount: 0,
   levelIndex: 0,
   lockProgress: 0, // 0..1 when all towers are calibrated
   levelCleared: false,
@@ -167,6 +175,7 @@ function resizeCanvas() {
 }
 
 function updateHUD() {
+  const level = getCurrentLevel();
   scoreEl.textContent = Math.floor(state.score);
   const degrees = Math.round(
     ((((state.playerPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * 180) / Math.PI
@@ -174,7 +183,24 @@ function updateHUD() {
   phaseEl.textContent = `${degrees}°`;
   steamPressureEl.textContent = `${Math.round(state.steamPressure)} kPa`;
   windSpeedEl.textContent = `${state.windSpeed.toFixed(1)} m/s`;
+
+  const activeTarget = state.activeTower && state.activeTower.targetWind
+    ? state.activeTower.targetWind
+    : level.targets[0];
+  targetSpeedEl.textContent = `${activeTarget.toFixed(1)} m/s`;
+
   levelEl.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
+  levelNameEl.textContent = level.name;
+
+  const pct = Math.max(0, Math.min(100, state.battery));
+  batteryBarEl.style.width = `${pct}%`;
+  batteryTextEl.textContent = `${Math.round(pct)}%`;
+
+  const progressPct = Math.round(
+    Math.min(100, (state.calibratedCount / environment.towers.length) * 70 + state.lockProgress * 30)
+  );
+  progressBarEl.style.width = `${progressPct}%`;
+  progressTextEl.textContent = `${state.calibratedCount}/${environment.towers.length}`;
 }
 
 function showOverlay(title, desc, buttonText) {
@@ -188,6 +214,8 @@ function resetGame(levelIdx = 0) {
   state.levelIndex = levelIdx;
   state.lockProgress = 0;
   state.levelCleared = false;
+  state.battery = 100;
+  state.calibratedCount = 0;
   if (levelIdx === 0) {
     state.score = 0;
   }
@@ -355,6 +383,8 @@ function updateTowers(dt) {
 
   let totalWind = 0;
   let allCalibrated = true;
+  let calibratedCount = 0;
+  let draining = false;
 
   for (let i = 0; i < environment.towers.length; i++) {
     const tower = environment.towers[i];
@@ -363,11 +393,12 @@ function updateTowers(dt) {
     // Direct keyboard rotation on the active (nearest) tower
     if (tower === state.activeTower && !state.dragTower) {
       const rotInput = (state.keys.rotateCW ? 1 : 0) - (state.keys.rotateCCW ? 1 : 0);
-      if (rotInput !== 0) {
+      if (rotInput !== 0 && state.battery > 0) {
         const manualSpeed = 12;
         tower.speed += (rotInput * manualSpeed - tower.speed) * (1 - Math.exp(-10 * dt));
         tower.pulse = Math.min(1, tower.pulse + dt * 2.5);
         state.score += 18 * dt;
+        draining = true;
       }
     }
 
@@ -388,7 +419,9 @@ function updateTowers(dt) {
 
     tower.windSpeed = calculateTowerWindSpeed(tower);
     tower.calibrated = Math.abs(tower.windSpeed - tower.targetWind) <= level.tolerance;
-    if (!tower.calibrated) {
+    if (tower.calibrated) {
+      calibratedCount++;
+    } else {
       allCalibrated = false;
     }
 
@@ -396,7 +429,15 @@ function updateTowers(dt) {
     tower.pulse = Math.max(0, tower.pulse - dt * 1.6);
   }
 
+  state.calibratedCount = calibratedCount;
   state.windSpeed = totalWind / environment.towers.length;
+
+  // Battery drains gently while manually rotating rotors, recharges otherwise
+  if (draining || state.dragTower) {
+    state.battery = Math.max(0, state.battery - 9 * dt);
+  } else {
+    state.battery = Math.min(100, state.battery + (6 + calibratedCount * 3) * dt);
+  }
 
   // Fill calibration lock progress when all towers are within target tolerance
   if (allCalibrated && !state.levelCleared) {

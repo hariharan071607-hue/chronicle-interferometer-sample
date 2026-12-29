@@ -27,10 +27,30 @@
         <span id="windSpeed">0.0 m/s</span>
       </div>
       <div class="hud-item">
+        <span class="label">Target</span>
+        <span id="targetSpeed">0.0 m/s</span>
+      </div>
+      <div class="hud-item">
         <span class="label">Phase</span>
         <span id="phase">0°</span>
       </div>
     </header>
+
+    <div class="status-strip">
+      <div class="status-pill">
+        <span id="levelName" class="level-name">Level 1: Harmonic Breeze</span>
+      </div>
+      <div class="meter-group">
+        <span class="label">Battery</span>
+        <div class="meter"><div id="batteryBar" class="meter-fill battery-fill"></div></div>
+        <span id="batteryText" class="meter-value">100%</span>
+      </div>
+      <div class="meter-group">
+        <span class="label">Progress</span>
+        <div class="meter"><div id="progressBar" class="meter-fill progress-fill"></div></div>
+        <span id="progressText" class="meter-value">0/3</span>
+      </div>
+    </div>
 
     <main class="canvas-wrapper">
       <canvas id="gameCanvas" width="800" height="500"></canvas>

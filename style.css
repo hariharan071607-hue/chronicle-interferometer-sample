@@ -40,8 +40,63 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 12px 20px;
   border-bottom: 1px solid var(--border);
+}
+
+.status-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 8px 20px;
+  background: rgba(7, 11, 23, 0.55);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.82rem;
+}
+
+.level-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.meter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meter {
+  width: 96px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  transition: width 0.12s linear;
+}
+
+.battery-fill {
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+}
+
+.progress-fill {
+  background: linear-gradient(90deg, #fbbf24, #34d399);
+}
+
+.meter-value {
+  min-width: 34px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text);
 }
 
 .title {
