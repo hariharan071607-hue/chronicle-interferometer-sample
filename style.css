@@ -84,6 +84,17 @@ body {
   transition: width 0.12s linear;
 }
 
+.battery-pair {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.battery-cell {
+  width: 52px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 .battery-fill {
   background: linear-gradient(90deg, #38bdf8, #34d399);
 }

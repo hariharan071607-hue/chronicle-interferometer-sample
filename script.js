@@ -8,7 +8,8 @@ const windSpeedEl = document.getElementById("windSpeed");
 const targetSpeedEl = document.getElementById("targetSpeed");
 const levelEl = document.getElementById("level");
 const levelNameEl = document.getElementById("levelName");
-const batteryBarEl = document.getElementById("batteryBar");
+const batteryBar1El = document.getElementById("batteryBar1");
+const batteryBar2El = document.getElementById("batteryBar2");
 const batteryTextEl = document.getElementById("batteryText");
 const progressBarEl = document.getElementById("progressBar");
 const progressTextEl = document.getElementById("progressText");
@@ -47,7 +48,8 @@ const state = {
   dragMoved: false,
   steamPressure: 65, // kPa
   windSpeed: 0, // m/s
-  battery: 100, // 0..100 %
+  batteries: [100, 100], // two independent battery cells (0..100 each)
+  battery: 100, // synced helper (total % / 2)
   calibratedCount: 0,
   levelIndex: 0,
   lockProgress: 0, // 0..1 when all towers are calibrated
@@ -199,9 +201,12 @@ function updateHUD() {
   levelEl.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
   levelNameEl.textContent = level.name;
 
-  const pct = Math.max(0, Math.min(100, state.battery));
-  batteryBarEl.style.width = `${pct}%`;
-  batteryTextEl.textContent = `${Math.round(pct)}%`;
+  const b1 = Math.max(0, Math.min(100, state.batteries[0]));
+  const b2 = Math.max(0, Math.min(100, state.batteries[1]));
+  batteryBar1El.style.width = `${b1}%`;
+  batteryBar2El.style.width = `${b2}%`;
+  const readyCells = (b1 >= 100 ? 1 : 0) + (b2 >= 100 ? 1 : 0);
+  batteryTextEl.textContent = `${readyCells}/2`;
 
   const progressPct = Math.round(
     Math.min(100, (state.calibratedCount / environment.towers.length) * 70 + state.lockProgress * 30)
@@ -221,6 +226,7 @@ function resetGame(levelIdx = 0) {
   state.levelIndex = levelIdx;
   state.lockProgress = 0;
   state.levelCleared = false;
+  state.batteries = [100, 100];
   state.battery = 100;
   state.calibratedCount = 0;
   if (levelIdx === 0) {
@@ -285,16 +291,23 @@ function updatePlayer(dt) {
   // Dash cooldown
   player.dashCooldown = Math.max(0, player.dashCooldown - dt);
 
-  // Trigger high-speed dash if queued, off cooldown, and enough battery
-  if (player.dashQueued && player.dashCooldown <= 0 && state.battery >= 15) {
+  // Trigger high-speed dash if queued, off cooldown, and at least one battery cell is full
+  const hasFullCell = state.batteries[1] >= 100 || state.batteries[0] >= 100;
+  if (player.dashQueued && player.dashCooldown <= 0 && hasFullCell) {
     player.dashDir = moveDir !== 0 ? moveDir : player.facing;
     player.facing = player.dashDir;
     player.dashTimer = 0.18;
-    player.dashCooldown = 0.85;
+    player.dashCooldown = 0.45;
     player.vx = player.dashDir * dashSpeed;
     player.vy = 0;
     player.squash = 0.8;
-    state.battery = Math.max(0, state.battery - 15);
+    // Drain the highest full battery cell during the dash
+    if (state.batteries[1] >= 100) {
+      state.batteries[1] = 0;
+    } else {
+      state.batteries[0] = 0;
+    }
+    state.battery = (state.batteries[0] + state.batteries[1]) / 2;
     // Burst of wind sparks on dash start
     for (let i = 0; i < 10; i++) {
       player.dashParticles.push({
@@ -528,12 +541,23 @@ function updateTowers(dt) {
   state.calibratedCount = calibratedCount;
   state.windSpeed = totalWind / environment.towers.length;
 
-  // Battery drains gently while manually rotating rotors, recharges otherwise
+  // Recharge the two battery cells sequentially over time (faster with calibrated towers)
   if (draining || state.dragTower) {
-    state.battery = Math.max(0, state.battery - 9 * dt);
+    const drain = 12 * dt;
+    if (state.batteries[1] > 0) {
+      state.batteries[1] = Math.max(0, state.batteries[1] - drain);
+    } else {
+      state.batteries[0] = Math.max(0, state.batteries[0] - drain);
+    }
   } else {
-    state.battery = Math.min(100, state.battery + (6 + calibratedCount * 3) * dt);
+    const recharge = (26 + calibratedCount * 8) * dt;
+    if (state.batteries[0] < 100) {
+      state.batteries[0] = Math.min(100, state.batteries[0] + recharge);
+    } else if (state.batteries[1] < 100) {
+      state.batteries[1] = Math.min(100, state.batteries[1] + recharge);
+    }
   }
+  state.battery = (state.batteries[0] + state.batteries[1]) / 2;
 
   // Fill calibration lock progress when all towers are within target tolerance
   if (allCalibrated && !state.levelCleared) {
