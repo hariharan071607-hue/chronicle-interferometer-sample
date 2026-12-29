@@ -336,10 +336,18 @@ function updatePlayer(dt) {
   }
 }
 
+const INTERACT_RADIUS = 0.13;
+
+function getNearbyTowers() {
+  return environment.towers.filter((tower) => Math.abs(player.x - tower.x) <= INTERACT_RADIUS);
+}
+
 function getNearestTower() {
-  let nearest = environment.towers[0];
-  let bestDist = Infinity;
-  for (const tower of environment.towers) {
+  const nearby = getNearbyTowers();
+  if (nearby.length === 0) return null;
+  let nearest = nearby[0];
+  let bestDist = Math.abs(player.x - nearest.x);
+  for (const tower of nearby) {
     const d = Math.abs(player.x - tower.x);
     if (d < bestDist) {
       bestDist = d;
@@ -347,6 +355,17 @@ function getNearestTower() {
     }
   }
   return nearest;
+}
+
+function interactWithTower(tower) {
+  if (!tower || !state.running) return;
+  const diff = (tower.targetWind || 10) - (tower.windSpeed || 0);
+  // Nudge rotor speed toward the tower's target wind speed
+  const nudge = Math.max(-5, Math.min(5, diff * 0.65));
+  tower.speed = Math.max(-20, Math.min(20, tower.speed + nudge));
+  tower.pulse = 1;
+  state.battery = Math.max(0, state.battery - 4);
+  state.score += 15;
 }
 
 function calculateTowerWindSpeed(tower) {
@@ -803,6 +822,27 @@ function drawTower(tower) {
   const cur = (tower.windSpeed || 0).toFixed(1);
   const tgt = (tower.targetWind || 0).toFixed(1);
   ctx.fillText(tower.calibrated ? `✓ ${cur} / ${tgt}` : `${cur} / ${tgt}`, cx, labelY);
+
+  // Floating proximity prompt when player approaches and selects this tower
+  const isNearby = Math.abs(player.x - tower.x) <= INTERACT_RADIUS;
+  if (isNearby && tower === state.activeTower && state.running) {
+    const promptY = labelY - Math.max(16, view.height * 0.042);
+    const promptText = tower.calibrated ? "[F] Re-tune" : "[F] Interact • Q/E";
+    ctx.font = `600 ${Math.max(9, Math.round(view.width * 0.012))}px system-ui, sans-serif`;
+    const textW = ctx.measureText(promptText).width + 12;
+    const pillH = Math.max(16, view.height * 0.036);
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+    ctx.strokeStyle = tower.calibrated ? "#34d399" : tower.hue;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(cx - textW / 2, promptY - pillH / 2, textW, pillH, 999);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillText(promptText, cx, promptY + 4);
+  }
 }
 
 function drawAnemometerCup(cx, hubY, cup, cupRadius, hue) {
@@ -1108,6 +1148,19 @@ window.addEventListener("keydown", (event) => {
   }
   if (event.key === "e" || event.key === "E" || event.key === "l" || event.key === "L") {
     state.keys.rotateCW = true;
+  }
+  if (event.key === "f" || event.key === "F" || event.key === "Enter") {
+    if (state.activeTower) {
+      interactWithTower(state.activeTower);
+    }
+  }
+  if (event.key === "Tab") {
+    event.preventDefault();
+    const nearby = getNearbyTowers();
+    if (nearby.length > 0) {
+      const idx = nearby.indexOf(state.activeTower);
+      state.activeTower = nearby[(idx + 1) % nearby.length];
+    }
   }
   if (
     event.key === " " ||
