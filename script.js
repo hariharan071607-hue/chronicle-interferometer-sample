@@ -66,9 +66,9 @@ const environment = {
     { x: 0.78, y: 0.70, power: 1.1 },
   ],
   towers: [
-    { x: 0.29, y: 0.68, w: 0.042, h: 0.24, hue: "#38bdf8" },
-    { x: 0.56, y: 0.66, w: 0.052, h: 0.30, hue: "#34d399" },
-    { x: 0.82, y: 0.67, w: 0.038, h: 0.21, hue: "#fbbf24" },
+    { x: 0.29, y: 0.68, w: 0.042, h: 0.24, hue: "#38bdf8", angle: 0, speed: 2.2, baseSpeed: 2.2, pulse: 0 },
+    { x: 0.56, y: 0.66, w: 0.052, h: 0.30, hue: "#34d399", angle: 1.4, speed: 2.8, baseSpeed: 2.8, pulse: 0 },
+    { x: 0.82, y: 0.67, w: 0.038, h: 0.21, hue: "#fbbf24", angle: 2.6, speed: 2.0, baseSpeed: 2.0, pulse: 0 },
   ],
   steam: [],
 };
@@ -236,6 +236,40 @@ function updatePlayer(dt) {
   }
 }
 
+function updateTowers(dt) {
+  for (const tower of environment.towers) {
+    // Player draft boosts rotor when passing near the tower
+    const dist = Math.abs(player.x - tower.x);
+    if (dist < 0.075 && Math.abs(player.vx) > 0.05) {
+      tower.speed = Math.min(18, tower.speed + Math.abs(player.vx) * 28 * dt);
+      tower.pulse = Math.min(1, tower.pulse + dt * 3);
+    }
+
+    // Smoothly decay speed back to ambient geothermal breeze
+    const breeze = tower.baseSpeed + Math.sin(state.time * 0.7 + tower.x * 5) * 0.6;
+    tower.speed += (breeze - tower.speed) * (1 - Math.exp(-1.4 * dt));
+    tower.angle += tower.speed * dt;
+    tower.pulse = Math.max(0, tower.pulse - dt * 1.6);
+  }
+}
+
+function boostTower(tower, amount = 9) {
+  tower.speed = Math.min(20, tower.speed + amount);
+  tower.pulse = 1;
+  state.score += 10;
+}
+
+function getTowerAtPoint(normX, normY) {
+  for (const tower of environment.towers) {
+    const dx = Math.abs(normX - tower.x);
+    const topY = tower.y - tower.h - 0.07;
+    if (dx <= Math.max(0.045, tower.w * 1.1) && normY >= topY && normY <= tower.y + 0.02) {
+      return tower;
+    }
+  }
+  return null;
+}
+
 function update(dt) {
   state.time += dt;
 
@@ -250,6 +284,7 @@ function update(dt) {
   }
 
   updatePlayer(dt);
+  updateTowers(dt);
   updateSteam(dt);
   updateHUD();
 }
@@ -472,25 +507,94 @@ function drawTower(tower) {
     ctx.stroke();
   }
 
-  // Glowing resonance ring / beacon
-  const pulse = 0.75 + Math.sin(state.time * 3 + tower.x * 10) * 0.25;
-  const beaconY = topY - tw * 0.16;
-  const beaconR = tw * 0.26;
+  // Anemometer rotor mast above the tower
+  const mastTopY = topY - th * 0.14;
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = Math.max(2, tw * 0.1);
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  ctx.lineTo(cx, mastTopY);
+  ctx.stroke();
 
-  const glow = ctx.createRadialGradient(cx, beaconY, 1, cx, beaconY, beaconR * 2.8);
+  // Interactive energy ring pulse
+  if (tower.pulse > 0.02) {
+    const ringR = tw * (0.45 + (1 - tower.pulse) * 1.6);
+    ctx.strokeStyle = tower.hue;
+    ctx.globalAlpha = tower.pulse * 0.65;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, mastTopY, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  // Rotating 3-cup anemometer rotor (pseudo-3D depth sorting)
+  const armSpan = tw * 0.95;
+  const cupRadius = Math.max(4, tw * 0.2);
+  const cups = [];
+  for (let i = 0; i < 3; i++) {
+    const a = tower.angle + (i * Math.PI * 2) / 3;
+    const xOffset = Math.cos(a) * armSpan;
+    const depth = Math.sin(a); // -1 back, +1 front
+    cups.push({ xOffset, depth, angle: a });
+  }
+  cups.sort((a, b) => a.depth - b.depth);
+
+  // Back cups, hub, then front cups
+  for (const cup of cups) {
+    if (cup.depth >= 0) continue;
+    drawAnemometerCup(cx, mastTopY, cup, cupRadius, tower.hue);
+  }
+
+  // Glowing center hub
+  const energyGlow = 0.55 + Math.min(0.45, (tower.speed - tower.baseSpeed) * 0.06);
+  const glow = ctx.createRadialGradient(cx, mastTopY, 1, cx, mastTopY, tw * 0.7);
   glow.addColorStop(0, tower.hue);
   glow.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.globalAlpha = 0.55 * pulse;
+  ctx.globalAlpha = energyGlow;
   ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(cx, beaconY, beaconR * 2.8, 0, Math.PI * 2);
+  ctx.arc(cx, mastTopY, tw * 0.7, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 1;
 
   ctx.fillStyle = tower.hue;
   ctx.beginPath();
-  ctx.arc(cx, beaconY, beaconR * 0.55, 0, Math.PI * 2);
+  ctx.arc(cx, mastTopY, Math.max(3, tw * 0.14), 0, Math.PI * 2);
   ctx.fill();
+
+  for (const cup of cups) {
+    if (cup.depth < 0) continue;
+    drawAnemometerCup(cx, mastTopY, cup, cupRadius, tower.hue);
+  }
+}
+
+function drawAnemometerCup(cx, hubY, cup, cupRadius, hue) {
+  const cupX = cx + cup.xOffset;
+  const cupY = hubY + cup.depth * 3;
+  const depthScale = 0.78 + (cup.depth + 1) * 0.16;
+  const r = cupRadius * depthScale;
+
+  // Horizontal arm
+  ctx.strokeStyle = cup.depth < 0 ? "#64748b" : "#cbd5e1";
+  ctx.lineWidth = Math.max(1.5, r * 0.32);
+  ctx.beginPath();
+  ctx.moveTo(cx, hubY);
+  ctx.lineTo(cupX, cupY);
+  ctx.stroke();
+
+  // Hemispherical wind cup
+  ctx.fillStyle = cup.depth < 0 ? "#334155" : "#e2e8f0";
+  ctx.beginPath();
+  ctx.arc(cupX, cupY, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner colored rim showing cup orientation
+  ctx.strokeStyle = hue;
+  ctx.lineWidth = Math.max(1.2, r * 0.28);
+  ctx.beginPath();
+  ctx.arc(cupX, cupY, r * 0.78, cup.angle - 1.1, cup.angle + 1.1);
+  ctx.stroke();
 }
 
 function drawWave(phase, color, amplitude, lineWidth) {
@@ -686,17 +790,34 @@ function gameLoop(timestamp) {
 }
 
 function handlePointerMove(event) {
+  const rect = canvas.getBoundingClientRect();
+  const normX = (event.clientX - rect.left) / rect.width;
+  const normY = (event.clientY - rect.top) / rect.height;
+
+  canvas.style.cursor = getTowerAtPoint(normX, normY) ? "pointer" : "ns-resize";
+
+  if (!state.running) return;
+  state.desiredPhase = (normY - 0.5) * Math.PI * 4;
+}
+
+function handlePointerDown(event) {
   if (!state.running) return;
   const rect = canvas.getBoundingClientRect();
-  const normalizedY = (event.clientY - rect.top) / rect.height;
-  state.desiredPhase = (normalizedY - 0.5) * Math.PI * 4;
+  const normX = (event.clientX - rect.left) / rect.width;
+  const normY = (event.clientY - rect.top) / rect.height;
+
+  const hitTower = getTowerAtPoint(normX, normY);
+  if (hitTower) {
+    boostTower(hitTower);
+  }
+  state.desiredPhase = (normY - 0.5) * Math.PI * 4;
 }
 
 startBtn.addEventListener("click", startGame);
 resetBtn.addEventListener("click", resetGame);
 
 canvas.addEventListener("pointermove", handlePointerMove);
-canvas.addEventListener("pointerdown", handlePointerMove);
+canvas.addEventListener("pointerdown", handlePointerDown);
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
