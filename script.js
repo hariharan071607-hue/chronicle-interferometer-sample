@@ -8,6 +8,8 @@ const windSpeedEl = document.getElementById("windSpeed");
 const targetSpeedEl = document.getElementById("targetSpeed");
 const levelEl = document.getElementById("level");
 const levelNameEl = document.getElementById("levelName");
+const integrityTextEl = document.getElementById("integrityText");
+const timerTextEl = document.getElementById("timerText");
 const batteryBar1El = document.getElementById("batteryBar1");
 const batteryBar2El = document.getElementById("batteryBar2");
 const batteryTextEl = document.getElementById("batteryText");
@@ -32,6 +34,7 @@ const state = {
   running: false,
   score: 0,
   integrity: 3,
+  timeRemaining: 90,
   playerPhase: 0,
   desiredPhase: 0,
   targetPhase: 0.8,
@@ -131,6 +134,7 @@ const LEVELS = [
     steamAmp: 10,
     steamFreq: 0.35,
     lockDuration: 1.0,
+    timeLimit: 90,
     showTutorial: true,
   },
   {
@@ -142,6 +146,7 @@ const LEVELS = [
     steamAmp: 28,
     steamFreq: 1.05,
     lockDuration: 2.0,
+    timeLimit: 75,
     showTutorial: false,
   },
 ];
@@ -306,6 +311,13 @@ function updateHUD() {
   levelEl.textContent = `${state.levelIndex + 1} / ${LEVELS.length}`;
   levelNameEl.textContent = level.name;
 
+  integrityTextEl.textContent = "♥".repeat(state.integrity) + "♡".repeat(Math.max(0, 3 - state.integrity));
+  integrityTextEl.style.color = state.integrity === 1 ? "#f97316" : "#34d399";
+
+  const secs = Math.max(0, Math.ceil(state.timeRemaining));
+  timerTextEl.textContent = `${secs}s`;
+  timerTextEl.style.color = secs <= 15 ? "#f97316" : "#e6ecff";
+
   const b1 = Math.max(0, Math.min(100, state.batteries[0]));
   const b2 = Math.max(0, Math.min(100, state.batteries[1]));
   batteryBar1El.style.width = `${b1}%`;
@@ -332,6 +344,7 @@ function resetGame(levelIdx = 0) {
   state.running = false;
   state.integrity = 3;
   state.levelIndex = levelIdx;
+  state.timeRemaining = LEVELS[levelIdx].timeLimit;
   state.lockProgress = 0;
   state.levelCleared = false;
   state.victoryTimer = 0;
@@ -419,15 +432,11 @@ function togglePause() {
   }
 }
 
-function triggerGameOver() {
+function triggerGameOver(reason = "Suit integrity reached 0 in the boiling geothermal pools. Try again!") {
   state.mode = "gameover";
   state.running = false;
   pauseBtn.textContent = "Pause";
-  showOverlay(
-    "Game Over",
-    "Suit integrity reached 0 in the boiling geothermal pools. Try again!",
-    "Restart Level"
-  );
+  showOverlay("Game Over", reason, "Restart Level");
 }
 
 function getAlignment() {
@@ -897,6 +906,18 @@ function getTowerAtPoint(normX, normY) {
 
 function update(dt) {
   state.time += dt;
+
+  // Level countdown timer (failure condition if time expires before victory)
+  if (state.mode === "playing" && !state.levelCleared) {
+    state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+    if (state.timeRemaining <= 0) {
+      triggerGameOver(
+        `Time expired on ${getCurrentLevel().name}! Calibrate all towers before the countdown hits 0s.`
+      );
+      updateHUD();
+      return;
+    }
+  }
 
   const smoothing = 1 - Math.exp(-12 * dt);
   state.playerPhase += (state.desiredPhase - state.playerPhase) * smoothing;
