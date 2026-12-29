@@ -17,6 +17,7 @@ const overlayTitleEl = overlayEl.querySelector("h2");
 const overlayDescEl = overlayEl.querySelector("p");
 const overlayEl = document.getElementById("overlay");
 const startBtn = document.getElementById("startBtn");
+const pauseBtn = document.getElementById("pauseBtn");
 const resetBtn = document.getElementById("resetBtn");
 
 // Logical canvas size (CSS pixels), updated dynamically on resize
@@ -27,8 +28,10 @@ const view = {
 };
 
 const state = {
+  mode: "menu", // "menu" | "playing" | "paused" | "victory" | "gameover"
   running: false,
   score: 0,
+  integrity: 3,
   playerPhase: 0,
   desiredPhase: 0,
   targetPhase: 0.8,
@@ -325,6 +328,9 @@ function showOverlay(title, desc, buttonText) {
 }
 
 function resetGame(levelIdx = 0) {
+  state.mode = "menu";
+  state.running = false;
+  state.integrity = 3;
   state.levelIndex = levelIdx;
   state.lockProgress = 0;
   state.levelCleared = false;
@@ -374,15 +380,54 @@ function resetGame(levelIdx = 0) {
 }
 
 function startGame() {
-  if (state.levelCleared) {
+  if (state.mode === "paused") {
+    state.mode = "playing";
+    state.running = true;
+    pauseBtn.textContent = "Pause";
+    overlayEl.classList.add("hidden");
+    state.lastTimestamp = performance.now();
+    state.rafId = requestAnimationFrame(gameLoop);
+    return;
+  }
+  if (state.mode === "victory") {
     const nextIdx = state.levelIndex + 1 < LEVELS.length ? state.levelIndex + 1 : 0;
     resetGame(nextIdx);
+  } else if (state.mode === "gameover") {
+    resetGame(state.levelIndex);
   }
   if (state.running) return;
+  state.mode = "playing";
   state.running = true;
+  pauseBtn.textContent = "Pause";
   overlayEl.classList.add("hidden");
   state.lastTimestamp = performance.now();
   state.rafId = requestAnimationFrame(gameLoop);
+}
+
+function togglePause() {
+  if (state.mode === "playing") {
+    state.mode = "paused";
+    state.running = false;
+    pauseBtn.textContent = "Resume";
+    showOverlay(
+      "Paused",
+      "Take a breath—the geothermal field is on hold. Press P / Esc or click Resume to continue.",
+      "Resume"
+    );
+  } else if (state.mode === "paused") {
+    startGame();
+  }
+}
+
+function triggerGameOver() {
+  state.mode = "gameover";
+  state.running = false;
+  pauseBtn.textContent = "Pause";
+  showOverlay(
+    "Game Over",
+    "Suit integrity reached 0 in the boiling geothermal pools. Try again!",
+    "Restart Level"
+  );
 }
 
 function getAlignment() {
@@ -578,6 +623,7 @@ function updatePlayer(dt) {
         player.onGround = false;
         player.hazardCooldown = 0.9;
         player.hitFlash = 1;
+        state.integrity = Math.max(0, state.integrity - 1);
         // Drain a bit of active battery cell on hazard hit
         if (state.batteries[1] > 0) {
           state.batteries[1] = Math.max(0, state.batteries[1] - 25);
@@ -585,6 +631,9 @@ function updatePlayer(dt) {
           state.batteries[0] = Math.max(0, state.batteries[0] - 25);
         }
         state.battery = (state.batteries[0] + state.batteries[1]) / 2;
+        if (state.integrity <= 0) {
+          triggerGameOver();
+        }
         break;
       }
     }
@@ -707,7 +756,9 @@ function updateVictory(dt) {
   }
 
   if (state.victoryTimer <= 0) {
+    state.mode = "victory";
     state.running = false;
+    pauseBtn.textContent = "Pause";
     const level = getCurrentLevel();
     if (state.levelIndex + 1 < LEVELS.length) {
       const nextLevel = LEVELS[state.levelIndex + 1];
@@ -1716,7 +1767,15 @@ function handlePointerUp(event) {
 }
 
 startBtn.addEventListener("click", startGame);
-resetBtn.addEventListener("click", resetGame);
+pauseBtn.addEventListener("click", togglePause);
+resetBtn.addEventListener("click", () => {
+  resetGame(0);
+  showOverlay(
+    "Chronicle Interferometer",
+    "Move with A/D, jump with Space/W, dash with C/X, and calibrate all towers to advance.",
+    "Start Game"
+  );
+});
 
 canvas.addEventListener("pointermove", handlePointerMove);
 canvas.addEventListener("pointerdown", handlePointerDown);
@@ -1732,6 +1791,9 @@ window.addEventListener("keydown", (event) => {
   }
   if (event.key === "Shift") {
     state.keys.run = true;
+  }
+  if (event.key === "p" || event.key === "P" || event.key === "Escape") {
+    togglePause();
   }
   if (event.key === "c" || event.key === "C" || event.key === "x" || event.key === "X") {
     if (!state.keys.dash) {
