@@ -54,6 +54,9 @@ const state = {
   levelIndex: 0,
   lockProgress: 0, // 0..1 when all towers are calibrated
   levelCleared: false,
+  level2Unlocked: false,
+  victoryTimer: 0,
+  victoryParticles: [],
   tutorial: {
     moved: false,
     jumpedOrDashed: false,
@@ -274,6 +277,8 @@ function resetGame(levelIdx = 0) {
   state.levelIndex = levelIdx;
   state.lockProgress = 0;
   state.levelCleared = false;
+  state.victoryTimer = 0;
+  state.victoryParticles = [];
   state.batteries = [100, 100];
   state.battery = 100;
   state.calibratedCount = 0;
@@ -606,6 +611,64 @@ function calculateTowerWindSpeed(tower) {
   return spinContribution * angleFactor + pressureFactor * 6.5;
 }
 
+function spawnVictoryBurst() {
+  state.victoryParticles = [];
+  for (const tower of environment.towers) {
+    const hubY = tower.y - tower.h * 1.14;
+    for (let i = 0; i < 16; i++) {
+      const a = (Math.PI * 2 * i) / 16 + Math.random() * 0.2;
+      const spd = 0.14 + Math.random() * 0.22;
+      state.victoryParticles.push({
+        x: tower.x,
+        y: hubY,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 0.1,
+        life: 0,
+        maxLife: 1.1 + Math.random() * 0.6,
+        color: i % 2 === 0 ? "#34d399" : tower.hue,
+        size: 3 + Math.random() * 3,
+      });
+    }
+  }
+}
+
+function updateVictory(dt) {
+  if (state.victoryTimer <= 0) return false;
+  state.victoryTimer = Math.max(0, state.victoryTimer - dt);
+
+  for (let i = state.victoryParticles.length - 1; i >= 0; i--) {
+    const p = state.victoryParticles[i];
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      state.victoryParticles.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 0.32 * dt; // gentle gravity
+  }
+
+  if (state.victoryTimer <= 0) {
+    state.running = false;
+    const level = getCurrentLevel();
+    if (state.levelIndex + 1 < LEVELS.length) {
+      const nextLevel = LEVELS[state.levelIndex + 1];
+      showOverlay(
+        `🔓 Level 2 Unlocked!`,
+        `${level.name} Complete! ${nextLevel.description}`,
+        "Start Level 2"
+      );
+    } else {
+      showOverlay(
+        "All Puzzles Calibrated!",
+        `You stabilized the geothermal interferometer field with a score of ${Math.floor(state.score)}.`,
+        "Play Again"
+      );
+    }
+  }
+  return true;
+}
+
 function updateTowers(dt) {
   const level = getCurrentLevel();
   const nearest = getNearestTower();
@@ -693,23 +756,13 @@ function updateTowers(dt) {
     state.lockProgress = Math.min(1, state.lockProgress + dt / level.lockDuration);
     if (state.lockProgress >= 1) {
       state.levelCleared = true;
-      state.running = false;
       state.score += 250 * (state.levelIndex + 1);
-      updateHUD();
-      if (state.levelIndex + 1 < LEVELS.length) {
-        const nextLevel = LEVELS[state.levelIndex + 1];
-        showOverlay(
-          `${level.name} Complete!`,
-          nextLevel.description,
-          "Start Level 2"
-        );
-      } else {
-        showOverlay(
-          "All Puzzles Calibrated!",
-          `You stabilized the geothermal interferometer field with a score of ${Math.floor(state.score)}.`,
-          "Play Again"
-        );
+      if (state.levelIndex === 0) {
+        state.level2Unlocked = true;
       }
+      state.victoryTimer = 1.65;
+      spawnVictoryBurst();
+      updateHUD();
     }
   } else if (!state.levelCleared) {
     state.lockProgress = Math.max(0, state.lockProgress - dt * 0.6);
@@ -749,6 +802,7 @@ function update(dt) {
   updatePlayer(dt);
   updateTowers(dt);
   updateSteam(dt);
+  updateVictory(dt);
   updateHUD();
 }
 
@@ -1351,6 +1405,90 @@ function drawPlatformsAndWalls() {
   }
 }
 
+function drawObjectivesAndVictory() {
+  const { width: w, height: h } = view;
+  const level = getCurrentLevel();
+
+  // Compact calibration objectives checklist (top-left)
+  if (state.running && !state.levelCleared) {
+    const boxX = 12;
+    const boxY = level.showTutorial ? 48 : 12;
+    const boxW = Math.min(185, w * 0.28);
+    const rowH = 17;
+    const boxH = 26 + environment.towers.length * rowH + (state.lockProgress > 0 ? 12 : 0);
+
+    ctx.fillStyle = "rgba(11, 16, 32, 0.72)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "700 10px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("OBJECTIVES", boxX + 10, boxY + 14);
+
+    ctx.font = "600 11px system-ui, sans-serif";
+    environment.towers.forEach((tower, i) => {
+      const y = boxY + 30 + i * rowH;
+      ctx.fillStyle = tower.calibrated ? "#34d399" : "#e2e8f0";
+      const mark = tower.calibrated ? "✓" : "○";
+      const tgt = (tower.targetWind || 0).toFixed(1);
+      ctx.fillText(`${mark} Tower ${i + 1}: ${tgt} m/s`, boxX + 10, y);
+    });
+
+    if (state.lockProgress > 0) {
+      const barY = boxY + boxH - 10;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.fillRect(boxX + 10, barY, boxW - 20, 5);
+      ctx.fillStyle = "#34d399";
+      ctx.fillRect(boxX + 10, barY, (boxW - 20) * state.lockProgress, 5);
+    }
+  }
+
+  // Victory celebration animation (expanding rings + spark burst + banner)
+  if (state.victoryTimer > 0) {
+    const progress = 1 - state.victoryTimer / 1.65;
+
+    // Soft emerald sky pulse
+    ctx.fillStyle = `rgba(52, 211, 153, ${(1 - progress) * 0.22})`;
+    ctx.fillRect(0, 0, w, h);
+
+    // Expanding shockwaves from every tower
+    for (const tower of environment.towers) {
+      const cx = tower.x * w;
+      const cy = (tower.y - tower.h * 1.14) * h;
+      const r = 14 + progress * Math.min(w, h) * 0.45;
+      ctx.strokeStyle = `rgba(52, 211, 153, ${(1 - progress) * 0.85})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Celebratory spark particles
+    for (const p of state.victoryParticles) {
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x * w, p.y * h, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Victory headline
+    const bannerText =
+      state.levelIndex === 0 ? "LEVEL 1 CLEARED! LEVEL 2 UNLOCKED" : "FIELD STABILIZED!";
+    ctx.font = `800 ${Math.max(16, Math.round(w * 0.032))}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#34d399";
+    ctx.fillText(bannerText, w / 2, h * 0.26);
+  }
+}
+
 function drawTutorialBanner() {
   const level = getCurrentLevel();
   if (!level.showTutorial || !state.running) return;
@@ -1432,6 +1570,7 @@ function draw() {
   }
 
   drawTutorialBanner();
+  drawObjectivesAndVictory();
 
   // Alignment bar
   const barWidth = Math.min(260, view.width * 0.35);
