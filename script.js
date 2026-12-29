@@ -37,6 +37,7 @@ const state = {
     right: false,
     run: false,
     jump: false,
+    dash: false,
     rotateCCW: false,
     rotateCW: false,
   },
@@ -94,8 +95,14 @@ const player = {
   onGround: true,
   animTime: 0,
   squash: 1,
-  state: "idle", // "idle" | "walk" | "run" | "jump"
+  state: "idle", // "idle" | "walk" | "run" | "jump" | "dash"
   jumpQueued: false,
+  dashQueued: false,
+  dashTimer: 0,
+  dashCooldown: 0,
+  dashDir: 1,
+  afterimages: [],
+  dashParticles: [],
 };
 
 // Geothermal environment layout using normalized coordinates (0..1)
@@ -234,6 +241,11 @@ function resetGame(levelIdx = 0) {
   player.squash = 1;
   player.state = "idle";
   player.jumpQueued = false;
+  player.dashQueued = false;
+  player.dashTimer = 0;
+  player.dashCooldown = 0;
+  player.afterimages = [];
+  player.dashParticles = [];
 
   const level = getCurrentLevel();
   environment.towers.forEach((tower, i) => {
@@ -268,29 +280,91 @@ function updatePlayer(dt) {
   const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
   const walkSpeed = 0.22;
   const runSpeed = 0.39;
-  const targetSpeed = moveDir * (state.keys.run ? runSpeed : walkSpeed);
+  const dashSpeed = 0.98;
 
-  // Smooth acceleration / deceleration
-  const accel = player.onGround ? 14 : 7;
-  const blend = 1 - Math.exp(-accel * dt);
-  player.vx += (targetSpeed - player.vx) * blend;
+  // Dash cooldown
+  player.dashCooldown = Math.max(0, player.dashCooldown - dt);
 
-  if (moveDir !== 0) {
-    player.facing = moveDir;
+  // Trigger high-speed dash if queued, off cooldown, and enough battery
+  if (player.dashQueued && player.dashCooldown <= 0 && state.battery >= 15) {
+    player.dashDir = moveDir !== 0 ? moveDir : player.facing;
+    player.facing = player.dashDir;
+    player.dashTimer = 0.18;
+    player.dashCooldown = 0.85;
+    player.vx = player.dashDir * dashSpeed;
+    player.vy = 0;
+    player.squash = 0.8;
+    state.battery = Math.max(0, state.battery - 15);
+    // Burst of wind sparks on dash start
+    for (let i = 0; i < 10; i++) {
+      player.dashParticles.push({
+        x: player.x,
+        y: player.y - 0.02 - Math.random() * 0.055,
+        vx: -player.dashDir * (0.25 + Math.random() * 0.4),
+        vy: (Math.random() - 0.5) * 0.12,
+        life: 0,
+        maxLife: 0.28 + Math.random() * 0.2,
+        len: 8 + Math.random() * 14,
+      });
+    }
+  }
+  player.dashQueued = false;
+
+  if (player.dashTimer > 0) {
+    player.dashTimer = Math.max(0, player.dashTimer - dt);
+    player.vx = player.dashDir * dashSpeed;
+    player.vy = 0; // brief anti-gravity feel during dash
+    // Record afterimage ghost trail
+    player.afterimages.push({
+      x: player.x,
+      y: player.y,
+      facing: player.facing,
+      life: 0,
+      maxLife: 0.22,
+    });
+  } else {
+    const targetSpeed = moveDir * (state.keys.run ? runSpeed : walkSpeed);
+
+    // Smooth acceleration / deceleration
+    const accel = player.onGround ? 14 : 7;
+    const blend = 1 - Math.exp(-accel * dt);
+    player.vx += (targetSpeed - player.vx) * blend;
+
+    if (moveDir !== 0) {
+      player.facing = moveDir;
+    }
+
+    // Jump
+    const jumpVelocity = -0.62;
+    if (player.jumpQueued && player.onGround) {
+      player.vy = jumpVelocity;
+      player.onGround = false;
+      player.squash = 1.22; // stretch on takeoff
+    }
+    player.jumpQueued = false;
+
+    // Gravity
+    const gravity = 1.65;
+    player.vy += gravity * dt;
   }
 
-  // Jump
-  const jumpVelocity = -0.62;
-  if (player.jumpQueued && player.onGround) {
-    player.vy = jumpVelocity;
-    player.onGround = false;
-    player.squash = 1.22; // stretch on takeoff
+  // Update dash afterimages & particles
+  for (let i = player.afterimages.length - 1; i >= 0; i--) {
+    player.afterimages[i].life += dt;
+    if (player.afterimages[i].life >= player.afterimages[i].maxLife) {
+      player.afterimages.splice(i, 1);
+    }
   }
-  player.jumpQueued = false;
-
-  // Gravity
-  const gravity = 1.65;
-  player.vy += gravity * dt;
+  for (let i = player.dashParticles.length - 1; i >= 0; i--) {
+    const p = player.dashParticles[i];
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      player.dashParticles.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
 
   // Integrate position
   player.x += player.vx * dt;
@@ -321,7 +395,10 @@ function updatePlayer(dt) {
 
   // Animation state & cycle
   const absSpeed = Math.abs(player.vx);
-  if (!player.onGround) {
+  if (player.dashTimer > 0) {
+    player.state = "dash";
+    player.animTime += dt * 20;
+  } else if (!player.onGround) {
     player.state = "jump";
     player.animTime += dt * 4;
   } else if (absSpeed > 0.28) {
@@ -902,6 +979,36 @@ function drawPlayer() {
   const groundPy = player.groundY * h;
   const scale = Math.max(0.7, Math.min(1.25, h / 460));
 
+  // Dash speed lines / wind sparks
+  for (const p of player.dashParticles) {
+    const alpha = 1 - p.life / p.maxLife;
+    const x = p.x * w;
+    const y = p.y * h;
+    ctx.strokeStyle = `rgba(125, 211, 252, ${alpha * 0.9})`;
+    ctx.lineWidth = 2 * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.sign(p.vx) * p.len * scale, y);
+    ctx.stroke();
+  }
+
+  // Dash afterimage ghost trail
+  for (const img of player.afterimages) {
+    const alpha = (1 - img.life / img.maxLife) * 0.38;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(img.x * w, img.y * h);
+    ctx.scale(img.facing * 1.15, 0.92);
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.roundRect(-8 * scale, -39 * scale, 16 * scale, 26 * scale, 6 * scale);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -47 * scale, 8 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Ground shadow shrinks as player jumps higher
   const heightAboveGround = Math.max(0, groundPy - py);
   const shadowFactor = Math.max(0.35, 1 - heightAboveGround / (h * 0.35));
@@ -1143,6 +1250,12 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Shift") {
     state.keys.run = true;
   }
+  if (event.key === "c" || event.key === "C" || event.key === "x" || event.key === "X") {
+    if (!state.keys.dash) {
+      player.dashQueued = true;
+    }
+    state.keys.dash = true;
+  }
   if (event.key === "q" || event.key === "Q" || event.key === "j" || event.key === "J") {
     state.keys.rotateCCW = true;
   }
@@ -1187,6 +1300,9 @@ window.addEventListener("keyup", (event) => {
   }
   if (event.key === "Shift") {
     state.keys.run = false;
+  }
+  if (event.key === "c" || event.key === "C" || event.key === "x" || event.key === "X") {
+    state.keys.dash = false;
   }
   if (event.key === "q" || event.key === "Q" || event.key === "j" || event.key === "J") {
     state.keys.rotateCCW = false;
