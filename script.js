@@ -3,6 +3,8 @@ const ctx = canvas.getContext("2d");
 
 const scoreEl = document.getElementById("score");
 const phaseEl = document.getElementById("phase");
+const steamPressureEl = document.getElementById("steamPressure");
+const windSpeedEl = document.getElementById("windSpeed");
 const overlayEl = document.getElementById("overlay");
 const startBtn = document.getElementById("startBtn");
 const resetBtn = document.getElementById("resetBtn");
@@ -33,6 +35,8 @@ const state = {
   dragTower: null,
   lastDragX: 0,
   dragMoved: false,
+  steamPressure: 65, // kPa
+  windSpeed: 0, // m/s
   lastTimestamp: 0,
   rafId: null,
 };
@@ -134,6 +138,8 @@ function updateHUD() {
     ((((state.playerPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) * 180) / Math.PI
   );
   phaseEl.textContent = `${degrees}°`;
+  steamPressureEl.textContent = `${Math.round(state.steamPressure)} kPa`;
+  windSpeedEl.textContent = `${state.windSpeed.toFixed(1)} m/s`;
 }
 
 function resetGame() {
@@ -255,11 +261,38 @@ function getNearestTower() {
   return nearest;
 }
 
+function calculateTowerWindSpeed(tower) {
+  // Steam pressure contribution from nearby geothermal vents (weighted by distance)
+  let localSteam = 0;
+  for (const vent of environment.vents) {
+    const dist = Math.abs(tower.x - vent.x);
+    const influence = Math.max(0, 1 - dist / 0.45);
+    const ventPulse = 0.78 + 0.22 * Math.sin(state.time * 1.4 + vent.x * 12);
+    localSteam += influence * vent.power * ventPulse;
+  }
+  const pressureFactor = (state.steamPressure / 100) * (0.65 + localSteam * 0.45);
+
+  // Rotor angle factor: cup alignment catching the crosswind (3-fold symmetry)
+  const angleFactor = 0.55 + 0.45 * Math.abs(Math.sin(tower.angle * 1.5));
+
+  // Combine rotor angular speed, rotor angle, and steam pressure into m/s
+  const spinContribution = Math.abs(tower.speed) * 1.15;
+  return spinContribution * angleFactor + pressureFactor * 6.5;
+}
+
 function updateTowers(dt) {
   const nearest = getNearestTower();
   if (!state.dragTower) {
     state.activeTower = nearest;
   }
+
+  // Oscillating geothermal steam pressure (40 - 110 kPa)
+  state.steamPressure =
+    75 +
+    Math.sin(state.time * 0.55) * 20 +
+    Math.sin(state.time * 1.3) * 10;
+
+  let totalWind = 0;
 
   for (const tower of environment.towers) {
     // Direct keyboard rotation on the active (nearest) tower
@@ -282,13 +315,18 @@ function updateTowers(dt) {
 
     // Skip ambient breeze decay while player is dragging this rotor directly
     if (tower !== state.dragTower) {
-      const breeze = tower.baseSpeed + Math.sin(state.time * 0.7 + tower.x * 5) * 0.6;
+      const pressureBoost = (state.steamPressure / 100) * 1.1;
+      const breeze = tower.baseSpeed + pressureBoost + Math.sin(state.time * 0.7 + tower.x * 5) * 0.6;
       tower.speed += (breeze - tower.speed) * (1 - Math.exp(-1.4 * dt));
       tower.angle += tower.speed * dt;
     }
 
+    tower.windSpeed = calculateTowerWindSpeed(tower);
+    totalWind += tower.windSpeed;
     tower.pulse = Math.max(0, tower.pulse - dt * 1.6);
   }
+
+  state.windSpeed = totalWind / environment.towers.length;
 }
 
 function boostTower(tower, amount = 9) {
@@ -617,6 +655,15 @@ function drawTower(tower) {
   for (const cup of cups) {
     if (cup.depth < 0) continue;
     drawAnemometerCup(cx, mastTopY, cup, cupRadius, tower.hue);
+  }
+
+  // Live wind speed readout above the active or dragged tower
+  if (tower === state.activeTower || tower === state.dragTower) {
+    const labelY = mastTopY - tw * 1.45;
+    ctx.font = `600 ${Math.max(10, Math.round(view.width * 0.014))}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.fillStyle = tower.hue;
+    ctx.fillText(`${(tower.windSpeed || 0).toFixed(1)} m/s`, cx, labelY);
   }
 }
 
