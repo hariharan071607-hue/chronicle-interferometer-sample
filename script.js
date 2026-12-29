@@ -105,6 +105,8 @@ const player = {
   dashDir: 1,
   afterimages: [],
   dashParticles: [],
+  hazardCooldown: 0,
+  hitFlash: 0,
 };
 
 // Geothermal environment layout using normalized coordinates (0..1)
@@ -120,6 +122,11 @@ const environment = {
     { x: 0.48, y: 0.76, w: 0.065, h: 0.06, seed: 3 },
     { x: 0.73, y: 0.71, w: 0.095, h: 0.09, seed: 4 },
     { x: 0.93, y: 0.79, w: 0.09, h: 0.10, seed: 5 },
+  ],
+  platforms: [
+    { x: 0.21, y: 0.62, w: 0.12, h: 0.028 },
+    { x: 0.49, y: 0.57, w: 0.14, h: 0.028 },
+    { x: 0.76, y: 0.61, w: 0.12, h: 0.028 },
   ],
   vents: [
     { x: 0.15, y: 0.71, power: 1.0, timer: 1.5, cycle: 7.5, warnDuration: 1.6, eruptDuration: 1.4, phase: "calm" },
@@ -413,18 +420,63 @@ function updatePlayer(dt) {
     p.y += p.vy * dt;
   }
 
-  // Integrate position
+  // Integrate position (save previous y for one-way platform landing)
+  const prevY = player.y;
   player.x += player.vx * dt;
   player.y += player.vy * dt;
 
-  // Keep player inside horizontal bounds
-  const margin = 0.04;
-  if (player.x < margin) {
-    player.x = margin;
+  // Update hazard timers
+  player.hazardCooldown = Math.max(0, player.hazardCooldown - dt);
+  player.hitFlash = Math.max(0, player.hitFlash - dt * 2.5);
+
+  // Wall collisions (left & right canyon walls)
+  const wallLeft = 0.032;
+  const wallRight = 0.968;
+  const halfW = 0.016;
+  if (player.x - halfW < wallLeft) {
+    player.x = wallLeft + halfW;
     player.vx = 0;
-  } else if (player.x > 1 - margin) {
-    player.x = 1 - margin;
+  } else if (player.x + halfW > wallRight) {
+    player.x = wallRight - halfW;
     player.vx = 0;
+  }
+
+  // Track whether player landed on a surface this frame
+  let landed = false;
+
+  // Platform collisions (one-way ledges from above)
+  for (const plat of environment.platforms) {
+    const withinX = player.x + halfW > plat.x - plat.w / 2 && player.x - halfW < plat.x + plat.w / 2;
+    if (withinX && player.vy >= 0 && prevY <= plat.y + 0.015 && player.y >= plat.y) {
+      if (!player.onGround && player.vy > 0.12) {
+        player.squash = 0.78;
+      }
+      player.y = plat.y;
+      player.vy = 0;
+      player.onGround = true;
+      landed = true;
+    }
+  }
+
+  // Tower base collisions (stand on top or bump softly off the pedestal)
+  for (const tower of environment.towers) {
+    const towerHalfW = tower.w * 0.45;
+    const towerTop = tower.y - tower.h * 0.12;
+    const withinX = player.x + halfW > tower.x - towerHalfW && player.x - halfW < tower.x + towerHalfW;
+
+    if (withinX && player.vy >= 0 && prevY <= towerTop + 0.015 && player.y >= towerTop) {
+      player.y = towerTop;
+      player.vy = 0;
+      player.onGround = true;
+      landed = true;
+    } else if (withinX && player.y > towerTop + 0.02 && player.y <= tower.y + 0.04) {
+      if (player.x < tower.x) {
+        player.x = tower.x - towerHalfW - halfW;
+      } else {
+        player.x = tower.x + towerHalfW + halfW;
+      }
+      player.vx *= -0.25;
+    }
   }
 
   // Ground collision
@@ -435,6 +487,32 @@ function updatePlayer(dt) {
     player.y = player.groundY;
     player.vy = 0;
     player.onGround = true;
+    landed = true;
+  }
+
+  if (!landed && player.y < player.groundY) {
+    player.onGround = false;
+  }
+
+  // Environmental hazard collisions: boiling geothermal pools
+  if (player.hazardCooldown <= 0 && player.y >= player.groundY - 0.01) {
+    for (const pool of environment.pools) {
+      const dx = (player.x - pool.x) / (pool.rx * 0.85);
+      if (Math.abs(dx) < 1) {
+        player.vy = -0.48; // bounce up out of the hot pool
+        player.onGround = false;
+        player.hazardCooldown = 0.9;
+        player.hitFlash = 1;
+        // Drain a bit of active battery cell on hazard hit
+        if (state.batteries[1] > 0) {
+          state.batteries[1] = Math.max(0, state.batteries[1] - 25);
+        } else {
+          state.batteries[0] = Math.max(0, state.batteries[0] - 25);
+        }
+        state.battery = (state.batteries[0] + state.batteries[1]) / 2;
+        break;
+      }
+    }
   }
 
   // Smoothly recover squash/stretch back to 1
@@ -1222,11 +1300,46 @@ function drawPlayer() {
   ctx.restore();
 }
 
+function drawPlatformsAndWalls() {
+  const { width: w, height: h } = view;
+
+  // Left & right canyon boundary walls
+  ctx.fillStyle = "#181d2a";
+  ctx.fillRect(0, h * 0.35, w * 0.032, h * 0.65);
+  ctx.fillRect(w * 0.968, h * 0.35, w * 0.032, h * 0.65);
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.032, h * 0.35);
+  ctx.lineTo(w * 0.032, h);
+  ctx.moveTo(w * 0.968, h * 0.35);
+  ctx.lineTo(w * 0.968, h);
+  ctx.stroke();
+
+  // Elevated rocky ledges / platforms
+  for (const plat of environment.platforms) {
+    const px = (plat.x - plat.w / 2) * w;
+    const py = plat.y * h;
+    const pw = plat.w * w;
+    const ph = plat.h * h;
+
+    ctx.fillStyle = "#2b3347";
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 5);
+    ctx.fill();
+
+    // Lit top edge so platforms read clearly as standable surfaces
+    ctx.fillStyle = "#475569";
+    ctx.fillRect(px + 3, py, pw - 6, 3);
+  }
+}
+
 function draw() {
   ctx.clearRect(0, 0, view.width, view.height);
 
   drawBackdrop();
   drawPools();
+  drawPlatformsAndWalls();
 
   // Draw towers behind foreground rocks/steam for depth
   for (const tower of environment.towers) {
@@ -1256,6 +1369,12 @@ function draw() {
     amplitude,
     matched ? 4 : 3
   );
+
+  // Brief orange heat flash when hitting a boiling pool hazard
+  if (player.hitFlash > 0.02) {
+    ctx.fillStyle = `rgba(249, 115, 22, ${player.hitFlash * 0.22})`;
+    ctx.fillRect(0, 0, view.width, view.height);
+  }
 
   // Alignment bar
   const barWidth = Math.min(260, view.width * 0.35);
