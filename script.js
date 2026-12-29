@@ -22,11 +22,28 @@ const state = {
   targetPhase: 0.8,
   time: 0,
   keys: {
-    up: false,
-    down: false,
+    left: false,
+    right: false,
+    run: false,
+    jump: false,
   },
   lastTimestamp: 0,
   rafId: null,
+};
+
+// Player character state (normalized x/y, velocities in normalized units/sec)
+const player = {
+  x: 0.18,
+  y: 0.78, // ground baseline
+  groundY: 0.78,
+  vx: 0,
+  vy: 0,
+  facing: 1, // 1 = right, -1 = left
+  onGround: true,
+  animTime: 0,
+  squash: 1,
+  state: "idle", // "idle" | "walk" | "run" | "jump"
+  jumpQueued: false,
 };
 
 // Geothermal environment layout using normalized coordinates (0..1)
@@ -120,6 +137,16 @@ function resetGame() {
   state.targetPhase = Math.random() * Math.PI * 2;
   state.time = 0;
   environment.steam = [];
+  player.x = 0.18;
+  player.y = player.groundY;
+  player.vx = 0;
+  player.vy = 0;
+  player.facing = 1;
+  player.onGround = true;
+  player.animTime = 0;
+  player.squash = 1;
+  player.state = "idle";
+  player.jumpQueued = false;
   updateHUD();
   draw();
 }
@@ -137,12 +164,80 @@ function getAlignment() {
   return 1 - diff;
 }
 
+function updatePlayer(dt) {
+  const moveDir = (state.keys.right ? 1 : 0) - (state.keys.left ? 1 : 0);
+  const walkSpeed = 0.22;
+  const runSpeed = 0.39;
+  const targetSpeed = moveDir * (state.keys.run ? runSpeed : walkSpeed);
+
+  // Smooth acceleration / deceleration
+  const accel = player.onGround ? 14 : 7;
+  const blend = 1 - Math.exp(-accel * dt);
+  player.vx += (targetSpeed - player.vx) * blend;
+
+  if (moveDir !== 0) {
+    player.facing = moveDir;
+  }
+
+  // Jump
+  const jumpVelocity = -0.62;
+  if (player.jumpQueued && player.onGround) {
+    player.vy = jumpVelocity;
+    player.onGround = false;
+    player.squash = 1.22; // stretch on takeoff
+  }
+  player.jumpQueued = false;
+
+  // Gravity
+  const gravity = 1.65;
+  player.vy += gravity * dt;
+
+  // Integrate position
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  // Keep player inside horizontal bounds
+  const margin = 0.04;
+  if (player.x < margin) {
+    player.x = margin;
+    player.vx = 0;
+  } else if (player.x > 1 - margin) {
+    player.x = 1 - margin;
+    player.vx = 0;
+  }
+
+  // Ground collision
+  if (player.y >= player.groundY) {
+    if (!player.onGround && player.vy > 0.12) {
+      player.squash = 0.78; // squash on landing
+    }
+    player.y = player.groundY;
+    player.vy = 0;
+    player.onGround = true;
+  }
+
+  // Smoothly recover squash/stretch back to 1
+  player.squash += (1 - player.squash) * (1 - Math.exp(-14 * dt));
+
+  // Animation state & cycle
+  const absSpeed = Math.abs(player.vx);
+  if (!player.onGround) {
+    player.state = "jump";
+    player.animTime += dt * 4;
+  } else if (absSpeed > 0.28) {
+    player.state = "run";
+    player.animTime += dt * 15;
+  } else if (absSpeed > 0.025) {
+    player.state = "walk";
+    player.animTime += dt * 9;
+  } else {
+    player.state = "idle";
+    player.animTime += dt * 2.5;
+  }
+}
+
 function update(dt) {
   state.time += dt;
-
-  const speed = 2.6;
-  if (state.keys.up) state.desiredPhase += speed * dt;
-  if (state.keys.down) state.desiredPhase -= speed * dt;
 
   const smoothing = 1 - Math.exp(-12 * dt);
   state.playerPhase += (state.desiredPhase - state.playerPhase) * smoothing;
@@ -154,6 +249,7 @@ function update(dt) {
     state.score += alignment * 40 * dt;
   }
 
+  updatePlayer(dt);
   updateSteam(dt);
   updateHUD();
 }
@@ -419,6 +515,116 @@ function drawWave(phase, color, amplitude, lineWidth) {
   ctx.stroke();
 }
 
+function drawPlayer() {
+  const { width: w, height: h } = view;
+  const px = player.x * w;
+  const py = player.y * h;
+  const groundPy = player.groundY * h;
+  const scale = Math.max(0.7, Math.min(1.25, h / 460));
+
+  // Ground shadow shrinks as player jumps higher
+  const heightAboveGround = Math.max(0, groundPy - py);
+  const shadowFactor = Math.max(0.35, 1 - heightAboveGround / (h * 0.35));
+  ctx.fillStyle = `rgba(0, 0, 0, ${0.42 * shadowFactor})`;
+  ctx.beginPath();
+  ctx.ellipse(px, groundPy + 2, 16 * scale * shadowFactor, 5 * scale * shadowFactor, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const swing =
+    player.state === "run"
+      ? Math.sin(player.animTime) * 0.72
+      : player.state === "walk"
+      ? Math.sin(player.animTime) * 0.42
+      : player.state === "jump"
+      ? 0.48
+      : Math.sin(player.animTime) * 0.04;
+
+  const bob =
+    player.state === "run"
+      ? Math.abs(Math.cos(player.animTime)) * -4 * scale
+      : player.state === "walk"
+      ? Math.abs(Math.cos(player.animTime)) * -2 * scale
+      : player.state === "idle"
+      ? Math.sin(player.animTime) * 1.2 * scale
+      : 0;
+
+  const lean = player.state === "run" ? 0.18 : player.state === "walk" ? 0.06 : 0;
+
+  ctx.save();
+  ctx.translate(px, py + bob);
+  ctx.scale(player.facing * (1 / Math.sqrt(player.squash)), player.squash);
+  ctx.rotate(lean);
+
+  const legLen = 17 * scale;
+  const armLen = 14 * scale;
+
+  // Back leg
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 5 * scale;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(0, -legLen);
+  ctx.lineTo(Math.sin(-swing) * legLen, 0);
+  ctx.stroke();
+
+  // Back arm
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 4.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(0, -legLen - 16 * scale);
+  ctx.lineTo(Math.sin(swing) * armLen, -legLen - 16 * scale + Math.cos(swing) * armLen);
+  ctx.stroke();
+
+  // Backpack / interferometer pack
+  ctx.fillStyle = "#475569";
+  ctx.beginPath();
+  ctx.roundRect(-14 * scale, -legLen - 20 * scale, 9 * scale, 16 * scale, 3 * scale);
+  ctx.fill();
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillRect(-12 * scale, -legLen - 16 * scale, 4 * scale, 6 * scale);
+
+  // Torso / jacket
+  ctx.fillStyle = "#0ea5e9";
+  ctx.beginPath();
+  ctx.roundRect(-7 * scale, -legLen - 22 * scale, 14 * scale, 22 * scale, 5 * scale);
+  ctx.fill();
+
+  // Front leg
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 5.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(0, -legLen);
+  ctx.lineTo(Math.sin(swing) * legLen, 0);
+  ctx.stroke();
+
+  // Front arm
+  ctx.strokeStyle = "#7dd3fc";
+  ctx.lineWidth = 4.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(0, -legLen - 16 * scale);
+  ctx.lineTo(Math.sin(-swing) * armLen, -legLen - 16 * scale + Math.cos(-swing) * armLen);
+  ctx.stroke();
+
+  // Head
+  const headY = -legLen - 30 * scale;
+  ctx.fillStyle = "#e2e8f0";
+  ctx.beginPath();
+  ctx.arc(0, headY, 8.5 * scale, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Visor
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.roundRect(1 * scale, headY - 3.5 * scale, 8 * scale, 5.5 * scale, 2.5 * scale);
+  ctx.fill();
+
+  // Visor glint
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillRect(3 * scale, headY - 2.2 * scale, 4 * scale, 2 * scale);
+
+  ctx.restore();
+}
+
 function draw() {
   ctx.clearRect(0, 0, view.width, view.height);
 
@@ -436,6 +642,8 @@ function draw() {
   for (const rock of environment.rocks) {
     drawRock(rock);
   }
+
+  drawPlayer();
 
   const alignment = getAlignment();
   const matched = alignment > 0.9;
@@ -491,20 +699,48 @@ canvas.addEventListener("pointermove", handlePointerMove);
 canvas.addEventListener("pointerdown", handlePointerMove);
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
-    state.keys.up = true;
+  if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
+    state.keys.left = true;
   }
-  if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
-    state.keys.down = true;
+  if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") {
+    state.keys.right = true;
+  }
+  if (event.key === "Shift") {
+    state.keys.run = true;
+  }
+  if (
+    event.key === " " ||
+    event.key === "ArrowUp" ||
+    event.key === "w" ||
+    event.key === "W"
+  ) {
+    if ([" ", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+    }
+    if (!state.keys.jump) {
+      player.jumpQueued = true;
+    }
+    state.keys.jump = true;
   }
 });
 
 window.addEventListener("keyup", (event) => {
-  if (event.key === "ArrowUp" || event.key === "w" || event.key === "W") {
-    state.keys.up = false;
+  if (event.key === "ArrowLeft" || event.key === "a" || event.key === "A") {
+    state.keys.left = false;
   }
-  if (event.key === "ArrowDown" || event.key === "s" || event.key === "S") {
-    state.keys.down = false;
+  if (event.key === "ArrowRight" || event.key === "d" || event.key === "D") {
+    state.keys.right = false;
+  }
+  if (event.key === "Shift") {
+    state.keys.run = false;
+  }
+  if (
+    event.key === " " ||
+    event.key === "ArrowUp" ||
+    event.key === "w" ||
+    event.key === "W"
+  ) {
+    state.keys.jump = false;
   }
 });
 
